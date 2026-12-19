@@ -115,7 +115,7 @@ export default function Home({ questions, history, onStart, onReplaceHistory, on
         <section className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-violet-200">
           <StartButton
             title="「熟語」特化モード"
-            sub={`熟語の構成 ${jukugo.total}問から${QUESTIONS_PER_SET}問・間違えた問題と未回答を優先`}
+            sub={`熟語の構成・意味 ${jukugo.total}問から${QUESTIONS_PER_SET}問・間違えた問題と未回答を優先`}
             color="rounded-b-none bg-violet-600 active:bg-violet-700"
             disabled={jukugo.total === 0}
             onClick={() => onStart({ kind: 'mode', mode: 'jukugo' })}
