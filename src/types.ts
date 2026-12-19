@@ -50,7 +50,7 @@ export interface AnswerResult {
   timeSec: number;
 }
 
-export type QuizMode = 'verbal' | 'nonverbal' | 'weak';
+export type QuizMode = 'verbal' | 'nonverbal' | 'weak' | 'jukugo';
 
 /** 「もう一度」で同じ条件を再現するための出題元 */
 export type QuizSource =

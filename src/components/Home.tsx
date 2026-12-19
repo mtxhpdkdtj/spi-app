@@ -1,6 +1,15 @@
 import { useRef, useState } from 'react';
 import type { History, Question, QuizSource } from '../types';
-import { REVIEW_SIZE, formatPercent, formatSec, hasMissed, pickDailyReview, summarize } from '../lib/stats';
+import {
+  QUESTIONS_PER_SET,
+  REVIEW_SIZE,
+  formatPercent,
+  formatSec,
+  hasMissed,
+  pickDailyReview,
+  summarize,
+  summarizeJukugo,
+} from '../lib/stats';
 import { buildBackup, sanitizeHistory } from '../lib/storage';
 
 interface Props {
@@ -19,6 +28,7 @@ export default function Home({ questions, history, onStart, onReplaceHistory, on
   const verbalCount = questions.filter((q) => q.section === 'verbal').length;
   const nonverbalCount = questions.filter((q) => q.section === 'non-verbal').length;
   const weakCount = questions.filter((q) => hasMissed(history, q.id)).length;
+  const jukugo = summarizeJukugo(questions, history);
   // ボタン表示用のプレビュー（実際の出題は押下時に再抽出）
   const reviewCount = pickDailyReview(questions, history).length;
 
@@ -102,6 +112,24 @@ export default function Home({ questions, history, onStart, onReplaceHistory, on
           disabled={nonverbalCount === 0}
           onClick={() => onStart({ kind: 'mode', mode: 'nonverbal' })}
         />
+        <section className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-violet-200">
+          <StartButton
+            title="「熟語」特化モード"
+            sub={`熟語の構成 ${jukugo.total}問から${QUESTIONS_PER_SET}問・間違えた問題と未回答を優先`}
+            color="rounded-b-none bg-violet-600 active:bg-violet-700"
+            disabled={jukugo.total === 0}
+            onClick={() => onStart({ kind: 'mode', mode: 'jukugo' })}
+          />
+          <div className="flex items-center justify-between px-5 py-2.5 text-xs text-slate-600">
+            <span>
+              回答済み <span className="font-semibold tabular-nums text-slate-900">{jukugo.answered}</span> / {jukugo.total}問
+            </span>
+            <span>
+              熟語の正答率 <span className="font-semibold tabular-nums text-slate-900">{formatPercent(jukugo.accuracy)}</span>
+            </span>
+          </div>
+          <JukugoTips />
+        </section>
         <StartButton
           title="「苦手問題のみ」を解く"
           sub={weakCount > 0 ? `間違えたことがある問題 ${weakCount}問` : 'まだ苦手問題はありません'}
@@ -140,6 +168,43 @@ export default function Home({ questions, history, onStart, onReplaceHistory, on
         />
       </section>
     </div>
+  );
+}
+
+const JUKUGO_TIPS: { type: string; how: string; ex: string }[] = [
+  { type: '似た意味', how: '1字ずつ訓読みして同じ意味', ex: '河川・存在・永久' },
+  { type: '反対の意味', how: '対になる2字（動詞どうしも）', ex: '濃淡・送迎・師弟' },
+  { type: '修飾', how: '「〜い○」「〜く／に…する」', ex: '晩秋・予告・激減' },
+  { type: '動詞＋目的語', how: '動詞が前で「○を／に…する」', ex: '登山・遅刻・帰郷' },
+  { type: '主語＋述語', how: '名詞が前で「○が…する」', ex: '地震・人造・官製' },
+];
+
+function JukugoTips() {
+  return (
+    <details className="group border-t border-violet-100 text-sm">
+      <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-2.5 font-semibold text-violet-700">
+        成り立ちの見分け方（早見表）
+        <span className="transition group-open:rotate-180">▾</span>
+      </summary>
+      <div className="px-5 pb-4">
+        <table className="w-full text-left text-xs">
+          <tbody className="divide-y divide-slate-100">
+            {JUKUGO_TIPS.map((t) => (
+              <tr key={t.type}>
+                <th className="whitespace-nowrap py-1.5 pr-2 font-semibold text-slate-800">{t.type}</th>
+                <td className="py-1.5 pr-2 text-slate-600">{t.how}</td>
+                <td className="whitespace-nowrap py-1.5 text-slate-500">{t.ex}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-slate-600">
+          <li>名詞＋動詞なら主述、動詞＋名詞なら動詞＋目的語。まず語順を見る</li>
+          <li>「人の造ったもの」のように「の」でつなぐ読みに引っ張られない。「人が造る」と読めれば主述</li>
+          <li>共通の漢字（防災・防止・予防など）があっても成り立ちが同じとは限らない</li>
+        </ul>
+      </div>
+    </details>
   );
 }
 

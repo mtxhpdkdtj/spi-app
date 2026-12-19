@@ -199,7 +199,46 @@ export function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
+export const JUKUGO_CATEGORY = '熟語';
+
+/**
+ * 熟語特化モード（最大10問）
+ * 1. 前回不正解・正答率50%未満 2. 未回答 3. 正解済み（最終回答が古い順）
+ * の優先度で選び、出題順はシャッフルする
+ */
+export function pickJukugo(all: Question[], history: History): Question[] {
+  const pool = all.filter((q) => q.category === JUKUGO_CATEGORY);
+  const lastAt = (q: Question) => getStats(history, q.id).lastAnsweredAt ?? 0;
+  const missed = pool.filter((q) => {
+    const rec = history[q.id];
+    return !!rec && rec.attempts > 0 && (rec.lastCorrect === false || isWeak(history, q.id));
+  });
+  const missedIds = new Set(missed.map((q) => q.id));
+  const unanswered = pool.filter((q) => getStats(history, q.id).attempts === 0);
+  const rest = pool
+    .filter((q) => !missedIds.has(q.id) && getStats(history, q.id).attempts > 0)
+    .sort((a, b) => lastAt(a) - lastAt(b));
+  return shuffle([...shuffle(missed), ...shuffle(unanswered), ...rest].slice(0, QUESTIONS_PER_SET));
+}
+
+/** 熟語問題の集計（ホーム表示用） */
+export function summarizeJukugo(all: Question[], history: History) {
+  const pool = all.filter((q) => q.category === JUKUGO_CATEGORY);
+  let attempts = 0;
+  let correct = 0;
+  let answered = 0;
+  for (const q of pool) {
+    const rec = history[q.id];
+    if (!rec || rec.attempts <= 0) continue;
+    answered++;
+    attempts += rec.attempts;
+    correct += rec.correctCount;
+  }
+  return { total: pool.length, answered, accuracy: attempts > 0 ? correct / attempts : null };
+}
+
 export function pickQuestions(all: Question[], mode: QuizMode, history: History): Question[] {
+  if (mode === 'jukugo') return pickJukugo(all, history);
   const pool = all.filter((q) => {
     if (mode === 'verbal') return q.section === 'verbal';
     if (mode === 'nonverbal') return q.section === 'non-verbal';
