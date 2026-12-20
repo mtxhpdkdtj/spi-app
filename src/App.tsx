@@ -1,9 +1,21 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import questionsData from './data/questions.json';
-import type { AnswerResult, History, ListFilter, MissReason, Question, QuizSource } from './types';
+import type {
+  AnswerResult,
+  History,
+  Idiom,
+  ListFilter,
+  MemoryStore,
+  MissReason,
+  Question,
+  QuizSource,
+} from './types';
 import { clearHistory, loadHistory, recordAnswer, recordMissReason, saveHistory } from './lib/storage';
 import { DEFAULT_FILTER, pickDailyReview, pickQuestions, shuffle } from './lib/stats';
+import { IDIOMS } from './lib/idioms';
+import { buildSession, emptyMemory, loadMemory, planToday, saveMemory, studyDay } from './lib/memory';
 import Home from './components/Home';
+import Memorize from './components/Memorize';
 import Quiz from './components/Quiz';
 import Result from './components/Result';
 import QuestionList from './components/QuestionList';
@@ -13,7 +25,7 @@ import TabBar, { type Tab } from './components/TabBar';
 const QUESTIONS = questionsData as Question[];
 const BY_ID = new Map(QUESTIONS.map((q) => [q.id, q]));
 
-type Screen = 'tabs' | 'quiz' | 'result';
+type Screen = 'tabs' | 'quiz' | 'result' | 'memorize';
 
 function resolveSource(source: QuizSource, history: History): Question[] {
   switch (source.kind) {
@@ -40,6 +52,31 @@ export default function App() {
   // 一覧画面の絞り込み状態（演習から戻っても保持）
   const [filter, setFilter] = useState<ListFilter>(DEFAULT_FILTER);
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [memory, setMemory] = useState<MemoryStore>(() => loadMemory());
+  const [memorySet, setMemorySet] = useState<Idiom[]>([]);
+  const [today, setToday] = useState(() => studyDay());
+
+  // 開いたまま日付をまたいだら、今日の復習を計算し直す
+  useEffect(() => {
+    const refresh = () => setToday(studyDay());
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, []);
+
+  const changeMemory = useCallback((next: MemoryStore) => {
+    saveMemory(next);
+    setMemory(next);
+  }, []);
+
+  const startMemorize = (extraNew = 0) => {
+    const day = studyDay();
+    const picked = buildSession(planToday(IDIOMS, memory, history, day, extraNew));
+    setToday(day);
+    if (picked.length === 0) return;
+    setMemorySet(picked);
+    setScreen('memorize');
+    window.scrollTo({ top: 0 });
+  };
 
   const start = useCallback(
     (src: QuizSource) => {
@@ -69,6 +106,7 @@ export default function App() {
   );
 
   const backToTabs = () => {
+    setToday(studyDay());
     setScreen('tabs');
     window.scrollTo({ top: 0 });
   };
@@ -84,13 +122,20 @@ export default function App() {
               questions={QUESTIONS}
               history={history}
               onStart={start}
-              onReplaceHistory={(h) => {
+              memory={memory}
+              today={today}
+              onStartMemorize={startMemorize}
+              onChangeMemory={changeMemory}
+              onRestore={(h, m) => {
                 saveHistory(h);
                 setHistory(h);
+                // 暗記モードより前のバックアップには暗記の記録が無いので、今の記録を残す
+                if (m) changeMemory(m);
               }}
               onResetHistory={() => {
                 clearHistory();
                 setHistory({});
+                changeMemory(emptyMemory());
               }}
             />
           )}
@@ -120,6 +165,9 @@ export default function App() {
             />
           )}
         </>
+      )}
+      {screen === 'memorize' && (
+        <Memorize idioms={memorySet} store={memory} today={today} onChange={changeMemory} onHome={backToTabs} />
       )}
       {screen === 'quiz' && set.length > 0 && (
         <Quiz
