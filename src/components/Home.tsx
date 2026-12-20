@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { History, Question, QuizSource } from '../types';
+import type { History, MemoryStore, Question, QuizSource } from '../types';
 import {
   QUESTIONS_PER_SET,
   REVIEW_SIZE,
@@ -11,16 +11,34 @@ import {
   summarizeJukugo,
 } from '../lib/stats';
 import { buildBackup, sanitizeHistory } from '../lib/storage';
+import { IDIOMS } from '../lib/idioms';
+import { planToday, sanitizeMemory, summarizeMemory } from '../lib/memory';
+import MemoryPanel from './MemoryPanel';
 
 interface Props {
   questions: Question[];
   history: History;
   onStart: (source: QuizSource) => void;
-  onReplaceHistory: (history: History) => void;
+  memory: MemoryStore;
+  today: number;
+  onStartMemorize: (extraNew?: number) => void;
+  onChangeMemory: (memory: MemoryStore) => void;
+  /** memory が null のときは暗記の記録を含まないバックアップ */
+  onRestore: (history: History, memory: MemoryStore | null) => void;
   onResetHistory: () => void;
 }
 
-export default function Home({ questions, history, onStart, onReplaceHistory, onResetHistory }: Props) {
+export default function Home({
+  questions,
+  history,
+  onStart,
+  memory,
+  today,
+  onStartMemorize,
+  onChangeMemory,
+  onRestore,
+  onResetHistory,
+}: Props) {
   const summary = summarize(history);
   const fileRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
@@ -33,7 +51,7 @@ export default function Home({ questions, history, onStart, onReplaceHistory, on
   const reviewCount = pickDailyReview(questions, history).length;
 
   const handleBackup = () => {
-    const json = JSON.stringify(buildBackup(history), null, 2);
+    const json = JSON.stringify(buildBackup(history, memory), null, 2);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const d = new Date();
@@ -53,19 +71,24 @@ export default function Home({ questions, history, onStart, onReplaceHistory, on
     e.target.value = '';
     if (!file) return;
     try {
-      const data = sanitizeHistory(JSON.parse(await file.text()));
+      const json = JSON.parse(await file.text());
+      const data = sanitizeHistory(json);
+      const restoredMemory = sanitizeMemory(json?.memory);
       if (!data) throw new Error('invalid');
       const n = Object.keys(data).length;
-      if (!window.confirm(`${n}問分の履歴を復元します。現在の履歴は上書きされます。よろしいですか？`)) return;
-      onReplaceHistory(data);
-      setMessage({ type: 'ok', text: `${n}問分の履歴を復元しました。` });
+      const label = restoredMemory
+        ? `${n}問分の履歴と${Object.keys(restoredMemory.cards).length}語分の暗記の記録`
+        : `${n}問分の履歴`;
+      if (!window.confirm(`${label}を復元します。現在の${restoredMemory ? '記録' : '履歴'}は上書きされます。よろしいですか？`)) return;
+      onRestore(data, restoredMemory);
+      setMessage({ type: 'ok', text: `${label}を復元しました。` });
     } catch {
       setMessage({ type: 'error', text: '読み込めませんでした。バックアップしたJSONファイルを選択してください。' });
     }
   };
 
   const handleReset = () => {
-    if (!window.confirm('学習履歴をすべて削除します。この操作は取り消せません。よろしいですか？')) return;
+    if (!window.confirm('学習履歴と暗記の記録をすべて削除します。この操作は取り消せません。よろしいですか？')) return;
     onResetHistory();
     setMessage({ type: 'ok', text: '学習履歴をリセットしました。' });
   };
@@ -96,6 +119,14 @@ export default function Home({ questions, history, onStart, onReplaceHistory, on
         </span>
         <span className="text-sm font-semibold tabular-nums">{reviewCount}問</span>
       </button>
+
+      <MemoryPanel
+        plan={planToday(IDIOMS, memory, history, today)}
+        summary={summarizeMemory(IDIOMS, memory, today)}
+        store={memory}
+        onStart={onStartMemorize}
+        onChange={onChangeMemory}
+      />
 
       <section className="flex flex-col gap-3">
         <StartButton

@@ -1,4 +1,4 @@
-import type { History, MissReason, MissReasons, QuestionRecord } from '../types';
+import type { History, MemoryStore, MissReason, MissReasons, QuestionRecord } from '../types';
 
 /** 旧形式（v1）: { attempts, correct, times: number[] } */
 const LEGACY_KEY_V1 = 'spi-app/history/v1';
@@ -172,11 +172,12 @@ export function sanitizeHistory(data: unknown): History | null {
   return result;
 }
 
-export function buildBackup(history: History) {
+export function buildBackup(history: History, memory: MemoryStore) {
   return {
     app: 'spi-app',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     history,
+    memory,
   };
 }

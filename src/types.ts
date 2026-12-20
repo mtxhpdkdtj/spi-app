@@ -67,3 +67,45 @@ export interface ListFilter {
   category: string | 'all';
   sort: SortKey;
 }
+
+// ---------------------------------------------------------------------------
+// 熟語の暗記モード
+// ---------------------------------------------------------------------------
+
+export interface Idiom {
+  id: string;
+  /** 同じ語を扱うクイズ問題のID */
+  questionId: string;
+  word: string;
+  reading: string;
+  meaning: string;
+  difficulty: Difficulty;
+  /** 空欄［　］入りの例文。穴埋めに使えないものは null */
+  cloze: string | null;
+  synonym: string | null;
+  antonym: string | null;
+}
+
+/** 1: 忘れた / 2: あいまい / 3: 思い出せた / 4: 余裕 */
+export type Grade = 1 | 2 | 3 | 4;
+
+/** 何を思い出させるか。meaning: 語→意味 / word: 意味→語 / cloze: 例文→語 */
+export type PromptKind = 'meaning' | 'word' | 'cloze';
+
+/** 語ごとの記憶状態。first / last / due は学習日の通し番号 */
+export interface MemoryCard {
+  /** 思い出せる確率が90%に落ちるまでの日数 */
+  stability: number;
+  /** 覚えにくさ（1〜10） */
+  difficulty: number;
+  first: number;
+  last: number;
+  due: number;
+  reps: number;
+  lapses: number;
+}
+
+export interface MemoryStore {
+  newPerDay: number;
+  cards: Record<string, MemoryCard>;
+}

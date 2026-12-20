@@ -1,4 +1,4 @@
-// scripts/data/idioms.json（語句・熟語の意味リスト）を 5 択問題に変換して
+// src/data/idioms.json（語句・熟語の意味リスト）を 5 択問題に変換して
 // src/data/questions.json の「熟語」カテゴリに取り込む。
 //
 //   node scripts/import-idioms.mjs [idioms.json のパス]
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const srcPath = resolve(process.argv[2] ?? resolve(root, 'scripts/data/idioms.json'));
+const srcPath = resolve(process.argv[2] ?? resolve(root, 'src/data/idioms.json'));
 const questionsPath = resolve(root, 'src/data/questions.json');
 
 const ID_PREFIX = 'jukugo_';
@@ -106,7 +106,11 @@ function toQuestion(item, all) {
   };
 }
 
-const idioms = JSON.parse(readFileSync(srcPath, 'utf8'));
+// 「（※…要確認）」は元データ作成時のメモなので、問題には出さない
+const idioms = JSON.parse(readFileSync(srcPath, 'utf8')).map((item) => ({
+  ...item,
+  meaning: item.meaning.replace(/（※[^）]*）/g, ''),
+}));
 const generated = idioms.map((item) => toQuestion(item, idioms));
 
 // 既存の問題は手書きの書式のまま残し、生成した問題を末尾に追記する。
