@@ -1,4 +1,4 @@
-import type { History, MemoryStore, MissReason, MissReasons, QuestionRecord } from '../types';
+import type { History, Learning, MissReason, MissReasons, QuestionRecord } from '../types';
 
 /** 旧形式（v1）: { attempts, correct, times: number[] } */
 const LEGACY_KEY_V1 = 'spi-app/history/v1';
@@ -172,12 +172,15 @@ export function sanitizeHistory(data: unknown): History | null {
   return result;
 }
 
-export function buildBackup(history: History, memory: MemoryStore) {
+export function buildBackup(history: History, learning: Learning) {
   return {
     app: 'spi-app',
-    version: 3,
+    version: 4,
     exportedAt: new Date().toISOString(),
     history,
-    memory,
+    // 熟語の暗記の記録は v3 から "memory" という名前で保存している
+    memory: learning.idiom,
+    formulas: learning.formula,
+    drills: learning.drills,
   };
 }

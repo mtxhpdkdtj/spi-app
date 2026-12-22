@@ -109,3 +109,46 @@ export interface MemoryStore {
   newPerDay: number;
   cards: Record<string, MemoryCard>;
 }
+
+// ---------------------------------------------------------------------------
+// 非言語のすきま時間ドリル
+// ---------------------------------------------------------------------------
+
+/** 暗記カードの種類 */
+export type DeckId = 'idiom' | 'formula';
+
+/** 端末に保存する、クイズ以外の学習記録 */
+export interface Learning {
+  idiom: MemoryStore;
+  formula: MemoryStore;
+  drills: DrillStats;
+}
+
+/** mental: 暗算 / setup: 立式 */
+export type DrillType = 'mental' | 'setup';
+
+export interface DrillQuestion {
+  /** 問題の型（例: "percent", "profit"） */
+  kind: string;
+  kindLabel: string;
+  prompt: string;
+  options: string[];
+  answerIndex: number;
+  /** 各選択肢の値。同じ値の誤答が混ざっていないことの確認に使う */
+  values: number[];
+  explanation: string;
+  targetSec: number;
+}
+
+/** 型ごとの成績。キーは "mental:percent" のように種類と型をつないだもの */
+export type DrillStats = Record<string, { attempts: number; correct: number; totalTimeSec: number }>;
+
+export interface FormulaCard {
+  id: string;
+  topic: string;
+  difficulty: Difficulty;
+  /** 問い方の候補。復習のたびに順に切り替える */
+  fronts: string[];
+  formula: string;
+  tip: string;
+}

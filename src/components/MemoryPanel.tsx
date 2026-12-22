@@ -3,6 +3,10 @@ import { NEW_PER_DAY_OPTIONS, SESSION_SIZE, formatDays, type MemorySummary, type
 import { formatPercent } from '../lib/stats';
 
 interface Props {
+  title: string;
+  /** 覚えるものの呼び方（語・カード）と数え方（語・枚） */
+  noun: string;
+  counter: string;
   plan: TodayPlan;
   summary: MemorySummary;
   store: MemoryStore;
@@ -10,23 +14,24 @@ interface Props {
   onChange: (store: MemoryStore) => void;
 }
 
-/** ホームの「熟語の暗記」: 今日やる分と、覚え具合 */
-export default function MemoryPanel({ plan, summary, store, onStart, onChange }: Props) {
+/** ホームの暗記カード欄: 今日やる分と、覚え具合 */
+export default function MemoryPanel({ title, noun, counter, plan, summary, store, onStart, onChange }: Props) {
   const due = plan.due.length;
   const fresh = plan.fresh.length;
   const todo = due + fresh;
   const canAddMore = todo === 0 && summary.unseen > 0;
+  const c = counter;
 
   const status =
     todo > 0
-      ? `今日は復習 ${due}語・新しい語 ${fresh}語${todo > SESSION_SIZE ? `（${SESSION_SIZE}語ずつ）` : ''}`
+      ? `今日は復習 ${due}${c}・新しい${noun} ${fresh}${c}${todo > SESSION_SIZE ? `（${SESSION_SIZE}${c}ずつ）` : ''}`
       : summary.next
-        ? `今日の分は完了。次の復習は${formatDays(summary.next.inDays)}（${summary.next.count}語）`
+        ? `今日の分は完了。次の復習は${formatDays(summary.next.inDays)}（${summary.next.count}${c}）`
         : '今日の分は完了';
 
   return (
-    <section className="mb-6 rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-      <h2 className="text-lg font-bold text-slate-900">熟語の暗記</h2>
+    <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+      <h2 className="text-lg font-bold text-slate-900">{title}</h2>
       <p className="mt-0.5 text-sm text-slate-600">{status}</p>
 
       {(todo > 0 || canAddMore) && (
@@ -39,7 +44,7 @@ export default function MemoryPanel({ plan, summary, store, onStart, onChange }:
               : 'bg-teal-700 text-white active:bg-teal-800'
           }`}
         >
-          {canAddMore ? `新しい語をあと${Math.min(store.newPerDay, summary.unseen)}語覚える` : '暗記をはじめる'}
+          {canAddMore ? `新しい${noun}をあと${Math.min(store.newPerDay, summary.unseen)}${c}覚える` : '暗記をはじめる'}
         </button>
       )}
 
@@ -52,12 +57,12 @@ export default function MemoryPanel({ plan, summary, store, onStart, onChange }:
       </p>
       {summary.recall !== null && (
         <p className="mt-1 text-xs tabular-nums text-slate-600">
-          学習した語をいま思い出せる見込み {formatPercent(summary.recall)}
+          学習した{noun}をいま思い出せる見込み {formatPercent(summary.recall)}
         </p>
       )}
 
-      <div role="group" aria-label="1日に覚える新しい語の数" className="mt-4 flex items-center gap-2 text-xs text-slate-600">
-        <span className="mr-auto">1日の新しい語</span>
+      <div role="group" aria-label={`1日に覚える新しい${noun}の数`} className="mt-4 flex items-center gap-2 text-xs text-slate-600">
+        <span className="mr-auto">1日の新しい{noun}</span>
         {NEW_PER_DAY_OPTIONS.map((n) => (
           <button
             key={n}
@@ -70,7 +75,8 @@ export default function MemoryPanel({ plan, summary, store, onStart, onChange }:
                 : 'text-slate-600 ring-1 ring-slate-200 active:bg-slate-100'
             }`}
           >
-            {n}語
+            {n}
+            {c}
           </button>
         ))}
       </div>

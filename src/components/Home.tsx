@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { History, MemoryStore, Question, QuizSource } from '../types';
+import type { DeckId, DrillType, History, Learning, MemoryStore, Question, QuizSource } from '../types';
 import {
   QUESTIONS_PER_SET,
   REVIEW_SIZE,
@@ -12,19 +12,22 @@ import {
 } from '../lib/stats';
 import { buildBackup, sanitizeHistory } from '../lib/storage';
 import { IDIOMS } from '../lib/idioms';
+import { FORMULAS } from '../lib/formulas';
 import { planToday, sanitizeMemory, summarizeMemory } from '../lib/memory';
+import { DRILL_SIZE, sanitizeDrillStats, summarizeDrill } from '../lib/drills';
 import MemoryPanel from './MemoryPanel';
 
 interface Props {
   questions: Question[];
   history: History;
   onStart: (source: QuizSource) => void;
-  memory: MemoryStore;
+  learning: Learning;
   today: number;
-  onStartMemorize: (extraNew?: number) => void;
-  onChangeMemory: (memory: MemoryStore) => void;
-  /** memory が null のときは暗記の記録を含まないバックアップ */
-  onRestore: (history: History, memory: MemoryStore | null) => void;
+  onStartCards: (deck: DeckId, extraNew?: number) => void;
+  onChangeCards: (deck: DeckId, store: MemoryStore) => void;
+  onStartDrill: (type: DrillType) => void;
+  /** バックアップに含まれていなかった記録は undefined */
+  onRestore: (history: History, learning: Partial<Learning>) => void;
   onResetHistory: () => void;
 }
 
@@ -32,10 +35,11 @@ export default function Home({
   questions,
   history,
   onStart,
-  memory,
+  learning,
   today,
-  onStartMemorize,
-  onChangeMemory,
+  onStartCards,
+  onChangeCards,
+  onStartDrill,
   onRestore,
   onResetHistory,
 }: Props) {
@@ -51,7 +55,7 @@ export default function Home({
   const reviewCount = pickDailyReview(questions, history).length;
 
   const handleBackup = () => {
-    const json = JSON.stringify(buildBackup(history, memory), null, 2);
+    const json = JSON.stringify(buildBackup(history, learning), null, 2);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const d = new Date();
@@ -73,14 +77,17 @@ export default function Home({
     try {
       const json = JSON.parse(await file.text());
       const data = sanitizeHistory(json);
-      const restoredMemory = sanitizeMemory(json?.memory);
+      const restored: Partial<Learning> = {
+        idiom: sanitizeMemory(json?.memory) ?? undefined,
+        formula: sanitizeMemory(json?.formulas) ?? undefined,
+        drills: sanitizeDrillStats(json?.drills) ?? undefined,
+      };
       if (!data) throw new Error('invalid');
       const n = Object.keys(data).length;
-      const label = restoredMemory
-        ? `${n}問分の履歴と${Object.keys(restoredMemory.cards).length}語分の暗記の記録`
-        : `${n}問分の履歴`;
-      if (!window.confirm(`${label}を復元します。現在の${restoredMemory ? '記録' : '履歴'}は上書きされます。よろしいですか？`)) return;
-      onRestore(data, restoredMemory);
+      const extra = restored.idiom || restored.formula || restored.drills;
+      const label = extra ? `${n}問分の履歴と暗記・ドリルの記録` : `${n}問分の履歴`;
+      if (!window.confirm(`${label}を復元します。現在の${extra ? '記録' : '履歴'}は上書きされます。よろしいですか？`)) return;
+      onRestore(data, restored);
       setMessage({ type: 'ok', text: `${label}を復元しました。` });
     } catch {
       setMessage({ type: 'error', text: '読み込めませんでした。バックアップしたJSONファイルを選択してください。' });
@@ -88,7 +95,7 @@ export default function Home({
   };
 
   const handleReset = () => {
-    if (!window.confirm('学習履歴と暗記の記録をすべて削除します。この操作は取り消せません。よろしいですか？')) return;
+    if (!window.confirm('学習履歴と暗記・ドリルの記録をすべて削除します。この操作は取り消せません。よろしいですか？')) return;
     onResetHistory();
     setMessage({ type: 'ok', text: '学習履歴をリセットしました。' });
   };
@@ -120,13 +127,47 @@ export default function Home({
         <span className="text-sm font-semibold tabular-nums">{reviewCount}問</span>
       </button>
 
-      <MemoryPanel
-        plan={planToday(IDIOMS, memory, history, today)}
-        summary={summarizeMemory(IDIOMS, memory, today)}
-        store={memory}
-        onStart={onStartMemorize}
-        onChange={onChangeMemory}
-      />
+      <div className="mb-6">
+        <MemoryPanel
+          title="熟語の暗記"
+          noun="語"
+          counter="語"
+          plan={planToday(IDIOMS, learning.idiom, history, today)}
+          summary={summarizeMemory(IDIOMS, learning.idiom, today)}
+          store={learning.idiom}
+          onStart={(extra) => onStartCards('idiom', extra)}
+          onChange={(s) => onChangeCards('idiom', s)}
+        />
+      </div>
+
+      <section className="mb-6">
+        <h2 className="mb-1 text-lg font-bold text-slate-900">非言語のすきま時間ドリル</h2>
+        <p className="mb-3 text-sm text-slate-600">計算や図表を解かずに、解き方を素早く選ぶ練習</p>
+        <div className="flex flex-col gap-3">
+          <DrillButton
+            title="暗算ドリル"
+            sub={`割合・分数・概算など ${DRILL_SIZE}問`}
+            summary={summarizeDrill('mental', learning.drills)}
+            onClick={() => onStartDrill('mental')}
+          />
+          <DrillButton
+            title="立式ドリル"
+            sub={`文章題を読んで、正しい式を選ぶ ${DRILL_SIZE}問`}
+            summary={summarizeDrill('setup', learning.drills)}
+            onClick={() => onStartDrill('setup')}
+          />
+          <MemoryPanel
+            title="公式カード"
+            noun="カード"
+            counter="枚"
+            plan={planToday(FORMULAS, learning.formula, history, today)}
+            summary={summarizeMemory(FORMULAS, learning.formula, today)}
+            store={learning.formula}
+            onStart={(extra) => onStartCards('formula', extra)}
+            onChange={(s) => onChangeCards('formula', s)}
+          />
+        </div>
+      </section>
 
       <section className="flex flex-col gap-3">
         <StartButton
@@ -236,6 +277,31 @@ function JukugoTips() {
         </ul>
       </div>
     </details>
+  );
+}
+
+function DrillButton(props: {
+  title: string;
+  sub: string;
+  summary: ReturnType<typeof summarizeDrill>;
+  onClick: () => void;
+}) {
+  const s = props.summary;
+  return (
+    <button
+      type="button"
+      onClick={props.onClick}
+      className="flex w-full flex-col items-start rounded-2xl bg-indigo-700 px-5 py-4 text-left text-white shadow-sm active:bg-indigo-800"
+    >
+      <span className="text-lg font-bold">{props.title}</span>
+      <span className="text-sm opacity-90">{props.sub}</span>
+      {s.attempts > 0 && (
+        <span className="mt-1 text-xs tabular-nums opacity-90">
+          正答率 {formatPercent(s.accuracy)}・平均 {formatSec(s.avgTimeSec)}
+          {s.weakest && `・苦手：${s.weakest}`}
+        </span>
+      )}
+    </button>
   );
 }
 
