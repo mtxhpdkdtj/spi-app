@@ -6,6 +6,7 @@ import {
   formatPercent,
   formatSec,
   hasMissed,
+  isVerbalPool,
   pickDailyReview,
   summarize,
   summarizeJukugo,
@@ -47,7 +48,7 @@ export default function Home({
   const fileRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
-  const verbalCount = questions.filter((q) => q.section === 'verbal').length;
+  const verbalCount = questions.filter(isVerbalPool).length;
   const nonverbalCount = questions.filter((q) => q.section === 'non-verbal').length;
   const weakCount = questions.filter((q) => hasMissed(history, q.id)).length;
   const jukugo = summarizeJukugo(questions, history);
@@ -186,8 +187,8 @@ export default function Home({
         />
         <section className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-violet-200">
           <StartButton
-            title="「熟語」特化モード"
-            sub={`熟語の構成・意味 ${jukugo.total}問から${QUESTIONS_PER_SET}問・間違えた問題と未回答を優先`}
+            title="熟語の成り立ち"
+            sub={`成り立ちの問題 ${jukugo.total}問から${QUESTIONS_PER_SET}問・間違えた問題と未回答を優先`}
             color="rounded-b-none bg-violet-600 active:bg-violet-700"
             disabled={jukugo.total === 0}
             onClick={() => onStart({ kind: 'mode', mode: 'jukugo' })}
@@ -197,7 +198,7 @@ export default function Home({
               回答済み <span className="font-semibold tabular-nums text-slate-900">{jukugo.answered}</span> / {jukugo.total}問
             </span>
             <span>
-              熟語の正答率 <span className="font-semibold tabular-nums text-slate-900">{formatPercent(jukugo.accuracy)}</span>
+              正答率 <span className="font-semibold tabular-nums text-slate-900">{formatPercent(jukugo.accuracy)}</span>
             </span>
           </div>
           <JukugoTips />
