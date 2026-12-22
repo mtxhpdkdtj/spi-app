@@ -1,40 +1,52 @@
-import { useState } from 'react';
-import type { Grade, Idiom, MemoryCard, MemoryStore, PromptKind } from '../types';
-import { fillBlank } from '../lib/idioms';
-import { formatDays, gradeCard, promptKind, recallChance } from '../lib/memory';
+import { useState, type ReactNode } from 'react';
+import type { Grade, MemoryCard, MemoryStore } from '../types';
+import { formatDays, gradeCard, recallChance, type SrsItem } from '../lib/memory';
 import { formatPercent } from '../lib/stats';
 
-interface Props {
-  idioms: Idiom[];
+/** カード1枚の表と裏 */
+export interface CardFace {
+  /** 何を思い出すか（例: 「この語の意味は？」） */
+  label: string;
+  prompt: ReactNode;
+  answer: ReactNode;
+}
+
+/** 暗記カードの種類ごとの見せ方 */
+export interface Deck<T extends SrsItem> {
+  /** 数え方（語・枚） */
+  counter: string;
+  /** 出題時点の記憶状態から、どの問い方で出すかを決める */
+  face: (item: T, before: MemoryCard | undefined) => CardFace;
+  /** 結果画面の「忘れていた」一覧の1行 */
+  summary: (item: T) => { title: ReactNode; detail: ReactNode };
+}
+
+interface Props<T extends SrsItem> {
+  items: T[];
+  deck: Deck<T>;
   store: MemoryStore;
   today: number;
   onChange: (store: MemoryStore) => void;
   onHome: () => void;
 }
 
-interface Item {
-  idiom: Idiom;
-  kind: PromptKind;
-  /** 出題時点の記憶状態。初めての語は undefined */
+interface Item<T> {
+  item: T;
+  face: CardFace;
+  /** 出題時点の記憶状態。初めてのカードは undefined */
   before: MemoryCard | undefined;
-  /** このセッションで忘れた語の再確認。復習日は最初の評価で決まっているので変えない */
+  /** このセッションで忘れたカードの再確認。復習日は最初の評価で決まっているので変えない */
   retry: boolean;
 }
 
-interface Session {
-  queue: Item[];
-  done: Item[];
-  forgotten: Idiom[];
+interface Session<T> {
+  queue: Item<T>[];
+  done: Item<T>[];
+  forgotten: T[];
 }
 
-/** 忘れた語を、何枚あとにもう一度出すか */
+/** 忘れたカードを、何枚あとにもう一度出すか */
 const RETRY_GAP = 4;
-
-const KIND_LABEL: Record<PromptKind, string> = {
-  meaning: 'この語の意味は？',
-  word: 'この意味の語は？',
-  cloze: '空欄に入る語は？',
-};
 
 const FORGOT_STYLE = 'bg-rose-600 active:bg-rose-700';
 const RECALLED_STYLE = 'bg-emerald-700 active:bg-emerald-800';
@@ -46,32 +58,32 @@ const GRADES: { grade: Grade; label: string; style: string }[] = [
   { grade: 4, label: '余裕', style: 'bg-blue-600 active:bg-blue-700' },
 ];
 
-export default function Memorize({ idioms, store, today, onChange, onHome }: Props) {
-  const [session, setSession] = useState<Session>(() => ({
-    queue: idioms.map((idiom) => {
-      const before = store.cards[idiom.id];
-      return { idiom, kind: promptKind(idiom, before), before, retry: false };
+export default function Flashcards<T extends SrsItem>({ items, deck, store, today, onChange, onHome }: Props<T>) {
+  const [session, setSession] = useState<Session<T>>(() => ({
+    queue: items.map((item) => {
+      const before = store.cards[item.id];
+      return { item, face: deck.face(item, before), before, retry: false };
     }),
     done: [],
     forgotten: [],
   }));
   const [revealed, setRevealed] = useState(false);
   // 押し間違いを1回だけ取り消せるように、直前の状態を残す
-  const [undo, setUndo] = useState<{ session: Session; store: MemoryStore } | null>(null);
+  const [undo, setUndo] = useState<{ session: Session<T>; store: MemoryStore } | null>(null);
 
   const answer = (grade: Grade) => {
     const [current, ...rest] = session.queue;
-    const { idiom, before, retry } = current;
+    const { item, before, retry } = current;
 
     setUndo({ session, store });
     if (!retry) {
-      onChange({ ...store, cards: { ...store.cards, [idiom.id]: gradeCard(before, grade, today) } });
+      onChange({ ...store, cards: { ...store.cards, [item.id]: gradeCard(before, grade, today) } });
     }
     if (grade === 1) {
       setSession({
         ...session,
         queue: [...rest.slice(0, RETRY_GAP), { ...current, retry: true }, ...rest.slice(RETRY_GAP)],
-        forgotten: session.forgotten.includes(idiom) ? session.forgotten : [...session.forgotten, idiom],
+        forgotten: session.forgotten.includes(item) ? session.forgotten : [...session.forgotten, item],
       });
     } else {
       setSession({ ...session, queue: rest, done: [...session.done, current] });
@@ -100,10 +112,12 @@ export default function Memorize({ idioms, store, today, onChange, onHome }: Pro
   );
 
   if (session.queue.length === 0) {
-    return <Summary session={session} store={store} today={today} undoButton={undoButton} onHome={onHome} />;
+    return (
+      <Summary session={session} deck={deck} store={store} today={today} undoButton={undoButton} onHome={onHome} />
+    );
   }
 
-  const { idiom, kind, before, retry } = session.queue[0];
+  const { face, before, retry } = session.queue[0];
   const total = session.done.length + session.queue.length;
 
   return (
@@ -118,7 +132,8 @@ export default function Memorize({ idioms, store, today, onChange, onHome }: Pro
             ‹ ホーム
           </button>
           <div className="text-sm font-semibold tabular-nums text-slate-700">
-            {session.done.length} / {total}語
+            {session.done.length} / {total}
+            {deck.counter}
           </div>
           {undoButton}
         </div>
@@ -133,24 +148,17 @@ export default function Memorize({ idioms, store, today, onChange, onHome }: Pro
       <main className="flex-1 px-4 pb-44 pt-6">
         <p className="mb-4 text-xs text-slate-500">
           {retry
-            ? 'さっき忘れた語をもう一度'
+            ? 'さっき忘れたものをもう一度'
             : before
               ? `${today - before.last}日ぶりの復習・思い出せる見込み ${formatPercent(recallChance(before, today))}`
-              : '新しい語'}
+              : 'はじめて'}
         </p>
-        <h1 className="mb-3 text-sm font-semibold text-teal-700">{KIND_LABEL[kind]}</h1>
-        <Prompt idiom={idiom} kind={kind} />
+        <h1 className="mb-3 text-sm font-semibold text-teal-700">{face.label}</h1>
+        {face.prompt}
 
         {revealed && (
           <section aria-live="polite" className="mt-8 border-t border-slate-200 pt-6">
-            <p className="text-sm text-slate-500">{idiom.reading}</p>
-            {kind !== 'meaning' && <p className="text-3xl font-bold text-slate-900">{idiom.word}</p>}
-            <p className="mt-2 text-[17px] leading-relaxed text-slate-900">{fillBlank(idiom.meaning, idiom.word)}</p>
-            <dl className="mt-4 space-y-1 text-[15px] text-slate-700">
-              {idiom.cloze && <Detail label="例文" text={fillBlank(idiom.cloze, idiom.word)} />}
-              {idiom.synonym && <Detail label="類義語" text={idiom.synonym} />}
-              {idiom.antonym && <Detail label="対義語" text={idiom.antonym} />}
-            </dl>
+            {face.answer}
           </section>
         )}
       </main>
@@ -194,32 +202,6 @@ export default function Memorize({ idioms, store, today, onChange, onHome }: Pro
   );
 }
 
-function Prompt({ idiom, kind }: { idiom: Idiom; kind: PromptKind }) {
-  if (kind === 'meaning') {
-    return <p className="text-4xl font-bold leading-snug text-slate-900">{idiom.word}</p>;
-  }
-  return (
-    <>
-      <p className="text-xl font-semibold leading-relaxed text-slate-900">
-        {kind === 'cloze' ? idiom.cloze : idiom.meaning}
-      </p>
-      {/* 似た意味の語があるので、読みの1文字目と字数で答えを絞れるようにする */}
-      <p className="mt-3 text-sm text-slate-500">
-        ヒント：「{idiom.reading[0]}」で始まる{[...idiom.word].length}文字
-      </p>
-    </>
-  );
-}
-
-function Detail({ label, text }: { label: string; text: string }) {
-  return (
-    <div className="flex gap-3">
-      <dt className="shrink-0 text-slate-500">{label}</dt>
-      <dd>{text}</dd>
-    </div>
-  );
-}
-
 function GradeButton(props: { label: string; sub: string; style: string; onClick: () => void }) {
   return (
     <button
@@ -233,25 +215,32 @@ function GradeButton(props: { label: string; sub: string; style: string; onClick
   );
 }
 
-function Summary(props: {
-  session: Session;
+function Summary<T extends SrsItem>(props: {
+  session: Session<T>;
+  deck: Deck<T>;
   store: MemoryStore;
   today: number;
-  undoButton: React.ReactNode;
+  undoButton: ReactNode;
   onHome: () => void;
 }) {
-  const { session, store, today } = props;
-  // 次の復習日ごとの語数
+  const { session, deck, store, today } = props;
+  const c = deck.counter;
+  // 次の復習日ごとの枚数
   const schedule = new Map<number, number>();
-  for (const { idiom } of session.done) {
-    const days = store.cards[idiom.id].due - today;
+  for (const { item } of session.done) {
+    const days = store.cards[item.id].due - today;
     schedule.set(days, (schedule.get(days) ?? 0) + 1);
   }
   return (
     <div className="flex min-h-full flex-col px-4 pb-[calc(env(safe-area-inset-bottom)+24px)] pt-8">
-      <h1 className="text-2xl font-bold text-slate-900">{session.done.length}語を確認しました</h1>
+      <h1 className="text-2xl font-bold text-slate-900">
+        {session.done.length}
+        {c}を確認しました
+      </h1>
       <p className="mt-1 text-slate-600">
-        1回目で思い出せた語 {session.done.length - session.forgotten.length}・忘れていた語 {session.forgotten.length}
+        1回目で思い出せた {session.done.length - session.forgotten.length}
+        {c}・忘れていた {session.forgotten.length}
+        {c}
       </p>
 
       <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-500">次の復習</h2>
@@ -261,23 +250,27 @@ function Summary(props: {
           .map(([days, count]) => (
             <li key={days} className="flex justify-between px-4 py-3 text-sm tabular-nums">
               <span>{formatDays(days)}</span>
-              <span className="font-semibold">{count}語</span>
+              <span className="font-semibold">
+                {count}
+                {c}
+              </span>
             </li>
           ))}
       </ul>
 
       {session.forgotten.length > 0 && (
         <>
-          <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-500">忘れていた語</h2>
+          <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-500">忘れていたもの</h2>
           <ul className="divide-y divide-slate-100 rounded-xl bg-white ring-1 ring-slate-200">
-            {session.forgotten.map((i) => (
-              <li key={i.id} className="px-4 py-3">
-                <p className="font-bold">
-                  {i.word} <span className="text-xs font-normal text-slate-500">{i.reading}</span>
-                </p>
-                <p className="text-sm text-slate-600">{fillBlank(i.meaning, i.word)}</p>
-              </li>
-            ))}
+            {session.forgotten.map((item) => {
+              const s = deck.summary(item);
+              return (
+                <li key={item.id} className="px-4 py-3">
+                  <div className="font-bold">{s.title}</div>
+                  <div className="text-sm text-slate-600">{s.detail}</div>
+                </li>
+              );
+            })}
           </ul>
         </>
       )}

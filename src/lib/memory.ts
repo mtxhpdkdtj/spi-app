@@ -6,6 +6,14 @@
 import { FSRS6Algorithm, FSRS6_DEFAULT_WEIGHTS, FSRS6_MODEL_BOUNDS } from 'ts-fsrs/models/fsrs-6';
 import type { Grade, History, Idiom, MemoryCard, MemoryStore, PromptKind } from '../types';
 
+/** 暗記カードにできるもの（熟語・公式） */
+export interface SrsItem {
+  id: string;
+  difficulty: number;
+  /** 同じ内容のクイズ問題。間違えたことがあれば先に覚える */
+  questionId?: string;
+}
+
 /** 思い出せる確率がここまで下がる頃に復習する */
 const TARGET_RETENTION = 0.9;
 /** 試験対策なので、間隔が伸びても最低この日数に1回は見直す */
@@ -65,9 +73,9 @@ export function promptKind(idiom: Idiom, card: MemoryCard | undefined): PromptKi
   return kinds[(card?.reps ?? 0) % kinds.length];
 }
 
-export interface TodayPlan {
-  due: Idiom[];
-  fresh: Idiom[];
+export interface TodayPlan<T extends SrsItem = SrsItem> {
+  due: T[];
+  fresh: T[];
 }
 
 /**
@@ -75,24 +83,24 @@ export interface TodayPlan {
  * 復習: 思い出せる見込みが低い（忘れかけている）順
  * 新規: クイズで間違えたことがある語 → 難易度の低い順。1日の上限まで
  */
-export function planToday(
-  idioms: Idiom[],
+export function planToday<T extends SrsItem>(
+  items: T[],
   store: MemoryStore,
   history: History,
   today: number,
   extraNew = 0,
-): TodayPlan {
-  const due = idioms
+): TodayPlan<T> {
+  const due = items
     .filter((i) => store.cards[i.id] && store.cards[i.id].due <= today)
     .sort((a, b) => recallChance(store.cards[a.id], today) - recallChance(store.cards[b.id], today));
 
   const startedToday = Object.values(store.cards).filter((c) => c.first === today).length;
   const quota = extraNew > 0 ? extraNew : Math.max(0, store.newPerDay - startedToday);
-  const missed = (i: Idiom) => {
-    const rec = history[i.questionId];
+  const missed = (i: T) => {
+    const rec = i.questionId ? history[i.questionId] : undefined;
     return rec && rec.correctCount < rec.attempts ? 0 : 1;
   };
-  const fresh = idioms
+  const fresh = items
     .filter((i) => !store.cards[i.id])
     .sort((a, b) => missed(a) - missed(b) || a.difficulty - b.difficulty)
     .slice(0, quota);
@@ -100,7 +108,7 @@ export function planToday(
 }
 
 /** 1セッション分を取り出す。復習を優先し、空きがあれば新しい語を入れる */
-export function buildSession(plan: TodayPlan): Idiom[] {
+export function buildSession<T extends SrsItem>(plan: TodayPlan<T>): T[] {
   return [...plan.due, ...plan.fresh].slice(0, SESSION_SIZE);
 }
 
@@ -115,14 +123,14 @@ export interface MemorySummary {
   next: { inDays: number; count: number } | null;
 }
 
-export function summarizeMemory(idioms: Idiom[], store: MemoryStore, today: number): MemorySummary {
-  const cards = idioms.map((i) => store.cards[i.id]).filter((c): c is MemoryCard => !!c);
+export function summarizeMemory(items: SrsItem[], store: MemoryStore, today: number): MemorySummary {
+  const cards = items.map((i) => store.cards[i.id]).filter((c): c is MemoryCard => !!c);
   const mature = cards.filter((c) => c.stability >= MATURE_DAYS).length;
   const upcoming = cards.map((c) => c.due).filter((d) => d > today);
   const nextDue = upcoming.length > 0 ? Math.min(...upcoming) : null;
   return {
-    total: idioms.length,
-    unseen: idioms.length - cards.length,
+    total: items.length,
+    unseen: items.length - cards.length,
     learning: cards.length - mature,
     mature,
     recall: cards.length > 0 ? cards.reduce((s, c) => s + recallChance(c, today), 0) / cards.length : null,
@@ -139,7 +147,8 @@ export const formatDays = (n: number): string => (n === 1 ? '明日' : `${n}日�
 // 保存・検証
 // ---------------------------------------------------------------------------
 
-const STORAGE_KEY = 'spi-app/memory/v1';
+export const IDIOM_STORE_KEY = 'spi-app/memory/v1';
+export const FORMULA_STORE_KEY = 'spi-app/formula/v1';
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -161,17 +170,17 @@ export function sanitizeMemory(data: unknown): MemoryStore | null {
   return { newPerDay, cards };
 }
 
-export function loadMemory(): MemoryStore {
+export function loadMemory(key: string): MemoryStore {
   try {
-    return sanitizeMemory(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')) ?? emptyMemory();
+    return sanitizeMemory(JSON.parse(localStorage.getItem(key) ?? 'null')) ?? emptyMemory();
   } catch {
     return emptyMemory();
   }
 }
 
-export function saveMemory(store: MemoryStore): void {
+export function saveMemory(key: string, store: MemoryStore): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    localStorage.setItem(key, JSON.stringify(store));
   } catch {
     // 容量超過・プライベートモード等は無視（アプリ動作は継続）
   }

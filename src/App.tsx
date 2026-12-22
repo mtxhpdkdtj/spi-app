@@ -2,8 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import questionsData from './data/questions.json';
 import type {
   AnswerResult,
+  DeckId,
+  DrillQuestion,
+  DrillType,
+  FormulaCard,
   History,
   Idiom,
+  Learning,
   ListFilter,
   MemoryStore,
   MissReason,
@@ -13,9 +18,22 @@ import type {
 import { clearHistory, loadHistory, recordAnswer, recordMissReason, saveHistory } from './lib/storage';
 import { DEFAULT_FILTER, pickDailyReview, pickQuestions, shuffle } from './lib/stats';
 import { IDIOMS } from './lib/idioms';
-import { buildSession, emptyMemory, loadMemory, planToday, saveMemory, studyDay } from './lib/memory';
+import { FORMULAS } from './lib/formulas';
+import {
+  FORMULA_STORE_KEY,
+  IDIOM_STORE_KEY,
+  buildSession,
+  emptyMemory,
+  loadMemory,
+  planToday,
+  saveMemory,
+  studyDay,
+} from './lib/memory';
+import { buildDrill, loadDrillStats, recordDrill, saveDrillStats } from './lib/drills';
 import Home from './components/Home';
-import Memorize from './components/Memorize';
+import Flashcards from './components/Flashcards';
+import Drill from './components/Drill';
+import { formulaDeck, idiomDeck } from './components/decks';
 import Quiz from './components/Quiz';
 import Result from './components/Result';
 import QuestionList from './components/QuestionList';
@@ -25,7 +43,15 @@ import TabBar, { type Tab } from './components/TabBar';
 const QUESTIONS = questionsData as Question[];
 const BY_ID = new Map(QUESTIONS.map((q) => [q.id, q]));
 
-type Screen = 'tabs' | 'quiz' | 'result' | 'memorize';
+type Screen = 'tabs' | 'quiz' | 'result' | 'cards' | 'drill';
+
+const STORE_KEY: Record<DeckId, string> = { idiom: IDIOM_STORE_KEY, formula: FORMULA_STORE_KEY };
+
+const loadLearning = (): Learning => ({
+  idiom: loadMemory(IDIOM_STORE_KEY),
+  formula: loadMemory(FORMULA_STORE_KEY),
+  drills: loadDrillStats(),
+});
 
 function resolveSource(source: QuizSource, history: History): Question[] {
   switch (source.kind) {
@@ -52,8 +78,17 @@ export default function App() {
   // 一覧画面の絞り込み状態（演習から戻っても保持）
   const [filter, setFilter] = useState<ListFilter>(DEFAULT_FILTER);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [memory, setMemory] = useState<MemoryStore>(() => loadMemory());
-  const [memorySet, setMemorySet] = useState<Idiom[]>([]);
+  const [learning, setLearning] = useState<Learning>(() => loadLearning());
+  // 暗記カードのセッション。種類ごとに型が違うので分けて持つ
+  const [cards, setCards] = useState<{ deck: 'idiom'; items: Idiom[] } | { deck: 'formula'; items: FormulaCard[] }>({
+    deck: 'idiom',
+    items: [],
+  });
+  const [drill, setDrill] = useState<{ type: DrillType; questions: DrillQuestion[]; key: number }>({
+    type: 'mental',
+    questions: [],
+    key: 0,
+  });
   const [today, setToday] = useState(() => studyDay());
 
   // 開いたまま日付をまたいだら、今日の復習を計算し直す
@@ -63,20 +98,37 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', refresh);
   }, []);
 
-  const changeMemory = useCallback((next: MemoryStore) => {
-    saveMemory(next);
-    setMemory(next);
+  const changeCards = useCallback((deck: DeckId, next: MemoryStore) => {
+    saveMemory(STORE_KEY[deck], next);
+    setLearning((l) => ({ ...l, [deck]: next }));
   }, []);
 
-  const startMemorize = (extraNew = 0) => {
+  const startCards = (deck: DeckId, extraNew = 0) => {
     const day = studyDay();
-    const picked = buildSession(planToday(IDIOMS, memory, history, day, extraNew));
     setToday(day);
-    if (picked.length === 0) return;
-    setMemorySet(picked);
-    setScreen('memorize');
+    const session =
+      deck === 'idiom'
+        ? ({ deck, items: buildSession(planToday(IDIOMS, learning.idiom, history, day, extraNew)) } as const)
+        : ({ deck, items: buildSession(planToday(FORMULAS, learning.formula, history, day, extraNew)) } as const);
+    if (session.items.length === 0) return;
+    setCards(session);
+    setScreen('cards');
     window.scrollTo({ top: 0 });
   };
+
+  const startDrill = (type: DrillType) => {
+    setDrill((d) => ({ type, questions: buildDrill(type, learning.drills), key: d.key + 1 }));
+    setScreen('drill');
+    window.scrollTo({ top: 0 });
+  };
+
+  const handleDrillAnswer = useCallback((q: DrillQuestion, correct: boolean, timeSec: number) => {
+    setLearning((l) => {
+      const drills = recordDrill(l.drills, drill.type, q.kind, correct, timeSec);
+      saveDrillStats(drills);
+      return { ...l, drills };
+    });
+  }, [drill.type]);
 
   const start = useCallback(
     (src: QuizSource) => {
@@ -122,20 +174,29 @@ export default function App() {
               questions={QUESTIONS}
               history={history}
               onStart={start}
-              memory={memory}
+              learning={learning}
               today={today}
-              onStartMemorize={startMemorize}
-              onChangeMemory={changeMemory}
-              onRestore={(h, m) => {
+              onStartCards={startCards}
+              onChangeCards={changeCards}
+              onStartDrill={startDrill}
+              onRestore={(h, restored) => {
                 saveHistory(h);
                 setHistory(h);
-                // 暗記モードより前のバックアップには暗記の記録が無いので、今の記録を残す
-                if (m) changeMemory(m);
+                // 古いバックアップに含まれていない記録は、今のものを残す
+                if (restored.idiom) changeCards('idiom', restored.idiom);
+                if (restored.formula) changeCards('formula', restored.formula);
+                if (restored.drills) {
+                  saveDrillStats(restored.drills);
+                  setLearning((l) => ({ ...l, drills: restored.drills ?? l.drills }));
+                }
               }}
               onResetHistory={() => {
                 clearHistory();
                 setHistory({});
-                changeMemory(emptyMemory());
+                changeCards('idiom', emptyMemory());
+                changeCards('formula', emptyMemory());
+                saveDrillStats({});
+                setLearning((l) => ({ ...l, drills: {} }));
               }}
             />
           )}
@@ -166,8 +227,35 @@ export default function App() {
           )}
         </>
       )}
-      {screen === 'memorize' && (
-        <Memorize idioms={memorySet} store={memory} today={today} onChange={changeMemory} onHome={backToTabs} />
+      {screen === 'cards' && cards.deck === 'idiom' && (
+        <Flashcards
+          items={cards.items}
+          deck={idiomDeck}
+          store={learning.idiom}
+          today={today}
+          onChange={(s) => changeCards('idiom', s)}
+          onHome={backToTabs}
+        />
+      )}
+      {screen === 'cards' && cards.deck === 'formula' && (
+        <Flashcards
+          items={cards.items}
+          deck={formulaDeck}
+          store={learning.formula}
+          today={today}
+          onChange={(s) => changeCards('formula', s)}
+          onHome={backToTabs}
+        />
+      )}
+      {screen === 'drill' && (
+        <Drill
+          key={drill.key}
+          type={drill.type}
+          questions={drill.questions}
+          onAnswer={handleDrillAnswer}
+          onRetry={() => startDrill(drill.type)}
+          onHome={backToTabs}
+        />
       )}
       {screen === 'quiz' && set.length > 0 && (
         <Quiz
