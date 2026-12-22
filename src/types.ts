@@ -50,6 +50,7 @@ export interface AnswerResult {
   timeSec: number;
 }
 
+/** jukugo は熟語の成り立ちモード */
 export type QuizMode = 'verbal' | 'nonverbal' | 'weak' | 'jukugo';
 
 /** 「もう一度」で同じ条件を再現するための出題元 */

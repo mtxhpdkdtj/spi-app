@@ -202,12 +202,25 @@ export function shuffle<T>(arr: T[]): T[] {
 export const JUKUGO_CATEGORY = '熟語';
 
 /**
- * 熟語特化モード（最大10問）
+ * 熟語の意味を問う問題（scripts/import-idioms.mjs が jukugo_001〜 の ID で作る）。
+ * 同じ語を暗記モードで忘却曲線にそって復習しているので、
+ * 今日の復習・ランダム出題・熟語の成り立ちモードには出さない（一覧からは個別に解ける）
+ */
+export const isIdiomMeaning = (q: Question): boolean => q.id.startsWith('jukugo_');
+
+/** 熟語の成り立ちを問う問題 */
+const isJukugoStructure = (q: Question): boolean => q.category === JUKUGO_CATEGORY && !isIdiomMeaning(q);
+
+/** 「言語」のランダム出題の対象 */
+export const isVerbalPool = (q: Question): boolean => q.section === 'verbal' && !isIdiomMeaning(q);
+
+/**
+ * 熟語の成り立ちモード（最大10問）
  * 1. 前回不正解・正答率50%未満 2. 未回答 3. 正解済み（最終回答が古い順）
  * の優先度で選び、出題順はシャッフルする
  */
 export function pickJukugo(all: Question[], history: History): Question[] {
-  const pool = all.filter((q) => q.category === JUKUGO_CATEGORY);
+  const pool = all.filter(isJukugoStructure);
   const lastAt = (q: Question) => getStats(history, q.id).lastAnsweredAt ?? 0;
   const missed = pool.filter((q) => {
     const rec = history[q.id];
@@ -221,9 +234,9 @@ export function pickJukugo(all: Question[], history: History): Question[] {
   return shuffle([...shuffle(missed), ...shuffle(unanswered), ...rest].slice(0, QUESTIONS_PER_SET));
 }
 
-/** 熟語問題の集計（ホーム表示用） */
+/** 熟語の成り立ちの問題の集計（ホーム表示用） */
 export function summarizeJukugo(all: Question[], history: History) {
-  const pool = all.filter((q) => q.category === JUKUGO_CATEGORY);
+  const pool = all.filter(isJukugoStructure);
   let attempts = 0;
   let correct = 0;
   let answered = 0;
@@ -240,7 +253,7 @@ export function summarizeJukugo(all: Question[], history: History) {
 export function pickQuestions(all: Question[], mode: QuizMode, history: History): Question[] {
   if (mode === 'jukugo') return pickJukugo(all, history);
   const pool = all.filter((q) => {
-    if (mode === 'verbal') return q.section === 'verbal';
+    if (mode === 'verbal') return isVerbalPool(q);
     if (mode === 'nonverbal') return q.section === 'non-verbal';
     return hasMissed(history, q.id);
   });
@@ -252,8 +265,10 @@ export function pickQuestions(all: Question[], mode: QuizMode, history: History)
  * 1. 苦手（正答率50%未満 or 目安時間超過）… 最終回答が古い順
  * 2. 前回正解から3日以上経過 … 最終回答が古い順
  * 3. 未回答 … 難易度1〜2を優先（同難易度帯の中はランダム）
+ * 熟語の意味の問題は暗記モードで復習するので含めない
  */
-export function pickDailyReview(all: Question[], history: History, now = Date.now()): Question[] {
+export function pickDailyReview(questions: Question[], history: History, now = Date.now()): Question[] {
+  const all = questions.filter((q) => !isIdiomMeaning(q));
   // 日時不明（v1 から移行したデータ）は「十分に古い」とみなす
   const lastAt = (q: Question) => getStats(history, q.id).lastAnsweredAt ?? 0;
   const byOldest = (a: Question, b: Question) => lastAt(a) - lastAt(b);
