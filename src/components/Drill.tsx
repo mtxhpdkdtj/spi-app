@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { DrillQuestion, DrillType } from '../types';
+import type { DrillGuide, DrillQuestion, DrillType } from '../types';
 import { DRILL_TITLE } from '../lib/drills';
 import { formatClock, formatSec } from '../lib/stats';
 import MathText from './MathText';
@@ -27,6 +27,7 @@ export default function Drill({ type, questions, onAnswer, onRetry, onHome }: Pr
   const [elapsed, setElapsed] = useState(0);
   const [results, setResults] = useState<Result[]>([]);
   const startRef = useRef(Date.now());
+  const explanationRef = useRef<HTMLDivElement>(null);
 
   const q = questions[index];
   const answered = selected !== null;
@@ -70,6 +71,10 @@ export default function Drill({ type, questions, onAnswer, onRetry, onHome }: Pr
     setElapsed(Math.floor(timeSec));
     setResults((rs) => [...rs, { q, correct, timeSec }]);
     onAnswer(q, correct, timeSec);
+    // 詳しい解説は画面に収まらないことがあるので、先頭から読めるように移動する
+    if (q.guide) {
+      setTimeout(() => explanationRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+    }
   };
 
   const handleHome = () => {
@@ -152,14 +157,18 @@ export default function Drill({ type, questions, onAnswer, onRetry, onHome }: Pr
         </div>
 
         {answered && (
-          <div aria-live="polite" className="mt-5 rounded-xl bg-white p-4 ring-1 ring-slate-200">
+          <div ref={explanationRef} aria-live="polite" className="mt-5 scroll-mt-20 rounded-xl bg-white p-4 ring-1 ring-slate-200">
             <p className={`mb-2 font-bold ${isCorrect ? 'text-emerald-700' : 'text-rose-700'}`}>
               {isCorrect ? '正解' : '不正解'}
               <span className="ml-2 text-sm font-normal tabular-nums text-slate-500">
                 {last.timeSec.toFixed(1)}秒 / 目標{q.targetSec}秒
               </span>
             </p>
-            <MathText text={q.explanation} className="text-[15px] leading-relaxed text-slate-800" />
+            {q.guide ? (
+              <Guide q={q} guide={q.guide} selected={selected} />
+            ) : (
+              <MathText text={q.explanation} className="text-[15px] leading-relaxed text-slate-800" />
+            )}
           </div>
         )}
       </main>
@@ -177,6 +186,48 @@ export default function Drill({ type, questions, onAnswer, onRetry, onHome }: Pr
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** 立式ドリルの解説。初めて見る型でも、読めば次から式を選べるように順を追って見せる */
+function Guide({ q, guide, selected }: { q: DrillQuestion; guide: DrillGuide; selected: number }) {
+  const body = 'text-[15px] leading-relaxed text-slate-800';
+  const note = guide.notes[selected];
+  return (
+    <div className="space-y-4">
+      {note && (
+        <section className="rounded-lg bg-rose-50 p-3">
+          <h2 className="mb-1 text-sm font-bold text-rose-800">選んだ式が違う理由</h2>
+          <MathText text={q.options[selected]} className="my-1.5 text-[15px] text-slate-900" />
+          <MathText text={note} className={body} />
+        </section>
+      )}
+      <section>
+        <h2 className="mb-1 text-sm font-bold text-indigo-800">考え方</h2>
+        <MathText text={q.explanation} className={body} />
+      </section>
+      <section>
+        <h2 className="mb-1 text-sm font-bold text-indigo-800">式の立て方</h2>
+        <ol className="space-y-2">
+          {guide.steps.map((step, i) => (
+            <li key={i} className="flex gap-2">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-bold text-indigo-800">
+                {i + 1}
+              </span>
+              <MathText text={step} className={`min-w-0 flex-1 ${body}`} />
+            </li>
+          ))}
+        </ol>
+        <div className="mt-3 rounded-lg bg-emerald-50 px-3 py-2">
+          <p className="mb-1.5 text-xs font-bold text-emerald-800">正解の式</p>
+          <MathText text={q.options[q.answerIndex]} className="text-base text-slate-900" />
+        </div>
+      </section>
+      <section className="rounded-lg bg-amber-50 p-3">
+        <h2 className="mb-1 text-sm font-bold text-amber-900">次に見分けるコツ</h2>
+        <MathText text={guide.point} className={body} />
+      </section>
     </div>
   );
 }

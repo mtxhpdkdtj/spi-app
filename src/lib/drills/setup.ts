@@ -1,47 +1,9 @@
 // 立式ドリル: 文章題を読んで、最初に立てるべき式を選ぶ。計算はしない。
 // 誤答は、よくある取り違え（足すべきところで掛ける、基準を取り違える など）から作る
-import { type Choice, type Generator, Retry, choices, int, pick } from './core.ts';
-import {
-  type Expr,
-  add,
-  comb,
-  div,
-  fact,
-  fmt,
-  frac,
-  m,
-  mul,
-  num,
-  perm,
-  pow,
-  sub,
-} from './expr.ts';
-
-const TARGET_SEC = 15;
-const opt = (e: Expr): Choice => ({ label: m(e), value: e.value });
-const n = num;
-
-function template(
-  kind: string,
-  label: string,
-  make: (rand: () => number) => { prompt: string; correct: Expr; wrongs: Expr[]; explanation: string },
-): Generator {
-  return {
-    kind,
-    label,
-    make(rand) {
-      const { prompt, correct, wrongs, explanation } = make(rand);
-      return {
-        prompt: `${prompt}\n\nこれを求める式は？`,
-        ...choices(rand, opt(correct), wrongs.map(opt)),
-        explanation,
-        targetSec: TARGET_SEC,
-      };
-    },
-  };
-}
-
-const rate = (k: number) => k / 10;
+import { type Generator, Retry, int, pick } from './core.ts';
+import { add, comb, div, fact, fmt, frac, m, mul, num as n, perm, pow, sub } from './expr.ts';
+import { SETUP_EXTRA } from './setup-extra.ts';
+import { rate, template } from './template.ts';
 
 export const SETUP_GENERATORS: Generator[] = [
   template('profit', '損益算（利益）', (rand) => {
@@ -52,15 +14,31 @@ export const SETUP_GENERATORS: Generator[] = [
     if ((1 + rate(r)) * (1 - rate(d)) <= 1) throw new Retry();
     const up = n(1 + rate(r));
     const off = n(1 - rate(d));
+    const list = mul(n(c), up);
     return {
       prompt: `原価${c}円の商品に${r}割の利益を見込んで定価をつけ、定価の${d}割引きで売った。このときの利益`,
-      correct: sub(mul(mul(n(c), up), off), n(c)),
+      correct: sub(mul(list, off), n(c)),
       wrongs: [
-        sub(mul(n(c), n(1 + rate(r) - rate(d))), n(c)),
-        sub(mul(n(c), up), mul(n(c), off)),
-        mul(mul(n(c), n(rate(r))), off),
+        [
+          sub(mul(n(c), n(1 + rate(r) - rate(d))), n(c)),
+          `${r}割から${d}割を引いて、まとめて計算しています。${r}割は「原価の」、${d}割は「定価の」割合です。基準が違う割合どうしは、足し引きできません。`,
+        ],
+        [
+          sub(list, mul(n(c), off)),
+          `割引きを定価ではなく原価にかけています。割り引くのは定価で、最後に引くのは原価そのものです。`,
+        ],
+        [
+          mul(mul(n(c), n(rate(r))), off),
+          `上乗せした利益の分だけを割り引いています。割引きは、原価の分も含めた定価全体にかかります。`,
+        ],
       ],
-      explanation: `定価は原価の ${fmt(1 + rate(r))} 倍、売価は定価の ${fmt(1 - rate(d))} 倍。割合は足し引きせず掛け合わせ、最後に原価を引く`,
+      idea: `利益は「売った値段 − 原価（仕入れた値段）」です。原価 → 定価 → 売った値段の順に求めて、最後に原価を引きます。`,
+      steps: [
+        `定価を出す。原価に${r}割を上乗せするので、原価の ${fmt(1 + rate(r))} 倍になる。\n${m(list)}`,
+        `売った値段を出す。${d}割引きは、定価の${10 - d}割で売ることなので、さらに ${fmt(1 - rate(d))} を掛ける。\n${m(mul(list, off))}`,
+        `利益を出す。売った値段から原価 ${c} 円を引く。`,
+      ],
+      point: `「○割」が出てきたら、まず「何の○割か」を確かめます。○割の上乗せは ×(1＋0.○)、○割引きは ×(1−0.○) として、順番に掛けていきます。`,
     };
   }),
 
@@ -68,11 +46,31 @@ export const SETUP_GENERATORS: Generator[] = [
     const r = int(rand, 1, 5);
     const c = int(rand, 5, 40) * 100;
     const p = c * (1 + rate(r));
+    const up = fmt(1 + rate(r));
     return {
       prompt: `原価の${r}割の利益を見込んで、定価を${fmt(p)}円とした。この商品の原価`,
       correct: div(n(p), n(1 + rate(r))),
-      wrongs: [mul(n(p), n(1 - rate(r))), div(n(p), n(1 - rate(r))), sub(n(p), n(r * 100))],
-      explanation: `定価 = 原価 × ${fmt(1 + rate(r))} なので、原価 = 定価 ÷ ${fmt(1 + rate(r))}。「定価の${r}割引き」とは基準が違う`,
+      wrongs: [
+        [
+          mul(n(p), n(1 - rate(r))),
+          `定価の${r}割を引いています。問題文の${r}割は「原価の」${r}割なので、定価に掛けても原価には戻りません。`,
+        ],
+        [
+          div(n(p), n(1 - rate(r))),
+          `これは「${r}割引きの値段から、もとの値段に戻す」ときの式です。この問題は上乗せなので、1から引かずに1に足します。`,
+        ],
+        [
+          sub(n(p), n(r * 100)),
+          `「${r}割」を「${r * 100}円」として引いています。割は割合なので、金額として引くことはできません。`,
+        ],
+      ],
+      idea: `まだ分からない原価を□円とおいて、問題文のとおりに定価の式を作ります。そのあと、□を求める形に直します。`,
+      steps: [
+        `定価は、原価に${r}割を上乗せした値段。つまり原価の ${up} 倍になる。`,
+        `式にすると、□ × ${up} = ${fmt(p)}。`,
+        `□を求めたいので、掛け算の逆で、${fmt(p)} を ${up} で割る。`,
+      ],
+      point: `「もとの値段」を聞かれたら割り算です。「原価の○割」の原価が分からないときは、定価 ÷ (1＋0.○) で戻します。答えが定価より小さくなるかも確かめましょう。`,
     };
   }),
 
@@ -81,11 +79,29 @@ export const SETUP_GENERATORS: Generator[] = [
     const b = int(rand, 3, 6);
     const ra = frac(1, a);
     const rb = frac(1, b);
+    const restA = sub(n(1), ra);
+    const restB = sub(n(1), rb);
     return {
       prompt: `代金の ${m(ra)} を頭金で払い、次に残額の ${m(rb)} を払った。まだ払っていない額は代金全体のどれだけか`,
-      correct: mul(sub(n(1), ra), sub(n(1), rb)),
-      wrongs: [sub(sub(n(1), ra), rb), mul(sub(n(1), ra), rb), sub(n(1), mul(ra, rb))],
-      explanation: `「残額の」は、その時点の残り ${m(sub(n(1), ra))} が基準。残りの割合どうしを掛ける`,
+      correct: mul(restA, restB),
+      wrongs: [
+        [
+          sub(restA, rb),
+          `2回目も「代金全体の ${m(rb)}」を払ったことになっています。問題文は「残額の ${m(rb)}」なので、頭金を払ったあとの残りが基準です。`,
+        ],
+        [mul(restA, rb), `これは2回目に払った額です。聞かれているのは、そのあとに残った額です。`],
+        [
+          sub(n(1), mul(ra, rb)),
+          `${m(mul(ra, rb))} は「頭金の ${m(rb)}」にあたり、払った額の合計ではありません。`,
+        ],
+      ],
+      idea: `代金全体を1とおいて、「払ったあとに残る割合」を順に掛けていきます。払った額ではなく、残りを追いかけるのがポイントです。`,
+      steps: [
+        `頭金を払ったあとの残りは、全体の ${m(restA)}。`,
+        `2回目は、その残りのうち ${m(rb)} を払う。残りのうち ${m(restB)} は、まだ払っていない。`,
+        `「残りの」の「の」は掛け算。1つ目の残りに、2つ目の残る割合を掛ける。`,
+      ],
+      point: `「残りの○分の1」とあれば、(1−はじめの割合)×(1−次の割合) です。「全体の○分の1」とあるときだけ、1からそのまま引けます。`,
     };
   }),
 
@@ -93,11 +109,28 @@ export const SETUP_GENERATORS: Generator[] = [
     const v1 = pick(rand, [3, 4, 5, 6, 8, 10, 12, 15]);
     const v2 = pick(rand, [3, 4, 5, 6, 8, 10, 12, 15]);
     if (v1 === v2) throw new Retry();
+    const time = add(frac(1, v1), frac(1, v2));
     return {
       prompt: `A地点からB地点へ時速${v1}kmで行き、同じ道を時速${v2}kmで戻った。往復の平均の速さ（時速）`,
-      correct: div(n(2), add(frac(1, v1), frac(1, v2))),
-      wrongs: [div(add(n(v1), n(v2)), n(2)), div(add(frac(1, v1), frac(1, v2)), n(2)), add(frac(1, v1), frac(1, v2))],
-      explanation: `平均の速さ = 往復の距離 ÷ かかった時間。片道を1とすると時間は ${m(add(frac(1, v1), frac(1, v2)))}、距離は2。速さの平均 ${m(div(add(n(v1), n(v2)), n(2)))} にはならない`,
+      correct: div(n(2), time),
+      wrongs: [
+        [
+          div(add(n(v1), n(v2)), n(2)),
+          `速さをそのまま平均しています。同じ道でも、遅いほうが長い時間かかります。その分、平均の速さは真ん中より遅いほうに寄ります。`,
+        ],
+        [
+          div(time, n(2)),
+          `割り算の向きが逆で、「時間 ÷ 道のり」になっています。速さは「道のり ÷ 時間」です。`,
+        ],
+        [time, `これは往復にかかる時間です。道のりの2を、この時間で割ると速さになります。`],
+      ],
+      idea: `平均の速さは「進んだ道のりの合計 ÷ かかった時間の合計」です。片道の道のりが書かれていないので、1kmとおきます（何kmとおいても答えは同じです）。`,
+      steps: [
+        `道のりの合計は、往復なので 1＋1＝2（km）。`,
+        `時間 = 道のり ÷ 速さ なので、行きは ${m(frac(1, v1))} 時間、帰りは ${m(frac(1, v2))} 時間。合計は ${m(time)} 時間。`,
+        `道のりの合計2を、時間の合計で割る。`,
+      ],
+      point: `「往復の平均の速さ」とあったら、速さを足して2で割るのは誤りです。2 ÷ (1/行きの速さ ＋ 1/帰りの速さ) を選びます。`,
     };
   }),
 
@@ -106,11 +139,31 @@ export const SETUP_GENERATORS: Generator[] = [
     const a = int(rand, 6, 10) * 10;
     const b = int(rand, 6, 10) * 10;
     if (a === b) throw new Retry();
+    const both = add(n(a), n(b));
     return {
       prompt: `${d}m離れた2人が、分速${a}mと分速${b}mで向かい合って同時に出発した。出会うまでの時間（分）`,
-      correct: div(n(d), add(n(a), n(b))),
-      wrongs: [div(n(d), n(Math.abs(b - a))), add(div(n(d), n(a)), div(n(d), n(b))), div(mul(n(d), n(2)), add(n(a), n(b)))],
-      explanation: `向かい合うと、1分ごとに2人の距離は ${a}+${b} m ずつ縮む。距離 ÷ 速さの和`,
+      correct: div(n(d), both),
+      wrongs: [
+        [
+          div(n(d), n(Math.abs(b - a))),
+          `${Math.abs(b - a)} は2人の速さの差です。差で割るのは、同じ方向に進んで追いつくときです。`,
+        ],
+        [
+          add(div(n(d), n(a)), div(n(d), n(b))),
+          `2人がそれぞれ1人で ${d}m を歩ききる時間を足しています。実際は、2人で合わせて ${d}m 進めば出会います。`,
+        ],
+        [
+          div(mul(n(d), n(2)), both),
+          `道のりを2倍しています。往復ではなく、2人で合わせて ${d}m 進めば出会うので、2倍は不要です。`,
+        ],
+      ],
+      idea: `向かい合って進むと、2人の間の距離は、2人が歩いた分だけ両側から縮みます。その距離が0になったときが、出会うときです。`,
+      steps: [
+        `1分間に、1人は ${a}m、もう1人は ${b}m 進む。2人の間は、1分ごとに ${m(both)} m縮む。`,
+        `はじめの距離は ${d}m。`,
+        `時間 = 縮める距離 ÷ 1分に縮む距離 なので、${d} を速さの和で割る。`,
+      ],
+      point: `「向かい合って」「反対方向から」とあれば、速さは足します。同じ方向に進んで追いかけるときは、速さを引きます。`,
     };
   }),
 
@@ -118,11 +171,32 @@ export const SETUP_GENERATORS: Generator[] = [
     const a = int(rand, 5, 8) * 10;
     const b = a + int(rand, 2, 8) * 10;
     const t = int(rand, 3, 15);
+    const lead = mul(n(a), n(t));
+    const gap = sub(n(b), n(a));
     return {
       prompt: `弟が分速${a}mで家を出た${t}分後に、兄が分速${b}mで同じ道を追いかけた。兄が弟に追いつくまでの時間（分）`,
-      correct: div(mul(n(a), n(t)), sub(n(b), n(a))),
-      wrongs: [div(mul(n(a), n(t)), add(n(a), n(b))), div(mul(n(b), n(t)), sub(n(b), n(a))), div(mul(n(t), sub(n(b), n(a))), n(a))],
-      explanation: `兄が出発した時点の差は ${a}×${t} m。1分ごとに ${b}−${a} m ずつ縮む。差 ÷ 速さの差`,
+      correct: div(lead, gap),
+      wrongs: [
+        [
+          div(lead, add(n(a), n(b))),
+          `速さを足しています。足すのは、向かい合って進むときです。同じ方向に進むときは、速さの差の分しか距離が縮みません。`,
+        ],
+        [
+          div(mul(n(b), n(t)), gap),
+          `先に進んでいた距離を、兄の速さ ${b} で計算しています。先に ${t}分歩いたのは弟なので、弟の速さ ${a} を使います。`,
+        ],
+        [
+          div(mul(n(t), gap), n(a)),
+          `割る数が違います。1分に縮む距離は速さの差 ${m(gap)} なので、弟の速さ ${a} ではなく、この差で割ります。`,
+        ],
+      ],
+      idea: `「はじめに開いている距離」を「1分に縮む距離」で割ります。同じ方向に進むので、縮むのは速さの差の分だけです。`,
+      steps: [
+        `兄が出発するとき、弟は ${t}分先に歩いている。開いている距離は ${m(lead)} m。`,
+        `1分間に兄は ${b}m、弟は ${a}m 進むので、差は1分ごとに ${m(gap)} m縮む。`,
+        `時間 = 開いている距離 ÷ 1分に縮む距離 で求める。`,
+      ],
+      point: `「追いかける」「追いつく」とあれば、先に進んだ距離 ÷ 速さの差 です。先に進んだ距離は、先に出た人の速さ × 先に進んだ時間で出します。`,
     };
   }),
 
@@ -130,11 +204,26 @@ export const SETUP_GENERATORS: Generator[] = [
     const v = int(rand, 8, 15);
     const w = int(rand, 1, 4);
     const d = int(rand, 2, 12) * 6;
+    const down = div(n(d), add(n(v), n(w)));
+    const up = div(n(d), sub(n(v), n(w)));
     return {
       prompt: `静水時の速さが時速${v}kmの船で、流れの速さが時速${w}kmの川を${d}km往復した。かかった時間（時間）`,
-      correct: add(div(n(d), add(n(v), n(w))), div(n(d), sub(n(v), n(w)))),
-      wrongs: [div(mul(n(d), n(2)), n(v)), mul(div(n(d), add(n(v), n(w))), n(2)), mul(div(n(d), sub(n(v), n(w))), n(2))],
-      explanation: `下りは ${v}+${w}、上りは ${v}−${w} km/時。上りと下りを別々に計算して足す`,
+      correct: add(down, up),
+      wrongs: [
+        [
+          div(mul(n(d), n(2)), n(v)),
+          `川の流れを考えていません。下りで速くなる分と上りで遅くなる分は、時間で見ると打ち消し合いません。`,
+        ],
+        [mul(down, n(2)), `行きも帰りも、下りの速さで計算しています。帰り（上り）は流れに逆らうので、遅くなります。`],
+        [mul(up, n(2)), `行きも帰りも、上りの速さで計算しています。下りは流れに乗るので、速くなります。`],
+      ],
+      idea: `川を下るときは流れの分だけ速くなり、上るときは流れの分だけ遅くなります。速さが違うので、下りと上りの時間を別々に出して足します。（静水時の速さとは、流れがないときの船の速さです）`,
+      steps: [
+        `下りの速さは ${m(add(n(v), n(w)))}（km/時）。かかる時間は ${m(down)}。`,
+        `上りの速さは ${m(sub(n(v), n(w)))}（km/時）。かかる時間は ${m(up)}。`,
+        `往復なので、2つの時間を足す。`,
+      ],
+      point: `川の問題は「下り＝船＋流れ」「上り＝船−流れ」です。往復の時間は、必ず下りと上りを分けて計算して足します。`,
     };
   }),
 
@@ -146,8 +235,27 @@ export const SETUP_GENERATORS: Generator[] = [
     return {
       prompt: `長さ${l}mの列車が秒速${v}mで、長さ${b}mの鉄橋を渡り始めてから渡り終えるまでの時間（秒）`,
       correct: div(add(n(l), n(b)), n(v)),
-      wrongs: [div(n(b), n(v)), div(sub(n(b), n(l)), n(v)), div(n(l), n(v))],
-      explanation: `先頭が橋に入ってから最後尾が橋を出るまでに進む距離は、鉄橋の長さ＋列車の長さ`,
+      wrongs: [
+        [
+          div(n(b), n(v)),
+          `鉄橋の長さしか入っていません。先頭が橋の終わりに着いた時点では、列車の後ろ ${l}m がまだ橋の上に残っています。`,
+        ],
+        [
+          div(sub(n(b), n(l)), n(v)),
+          `これは「列車全体が橋の上に収まっている時間」の式です。渡り始めから渡り終わりまでなら、列車の長さを足します。`,
+        ],
+        [
+          div(n(l), n(v)),
+          `これは、電柱のような長さのないものの前を通り過ぎる時間です。橋の長さ ${b}m も進む必要があります。`,
+        ],
+      ],
+      idea: `「渡り始め」は先頭が橋に入ったとき、「渡り終わり」は最後尾が橋を出たときです。その間に先頭がどれだけ進むかを考えます。`,
+      steps: [
+        `先頭は、まず橋の長さ ${b}m を進んで、橋の終わりに着く。`,
+        `最後尾が橋を出るまでに、先頭はさらに列車の長さ ${l}m だけ進む。進む距離は ${m(add(n(l), n(b)))} m。`,
+        `時間 = 距離 ÷ 速さ なので、秒速 ${v}m で割る。`,
+      ],
+      point: `列車が橋やトンネルを「通過する・渡り終える」とあれば、(列車の長さ＋橋の長さ) ÷ 速さ です。列車自身の長さを忘れないようにします。`,
     };
   }),
 
@@ -155,11 +263,28 @@ export const SETUP_GENERATORS: Generator[] = [
     const a = int(rand, 4, 20);
     const b = int(rand, 4, 30);
     if (a >= b) throw new Retry();
+    const both = add(frac(1, a), frac(1, b));
     return {
       prompt: `Aだけだと${a}日、Bだけだと${b}日かかる仕事を、2人で一緒にするときにかかる日数`,
-      correct: div(n(1), add(frac(1, a), frac(1, b))),
-      wrongs: [div(add(n(a), n(b)), n(2)), div(n(1), sub(frac(1, a), frac(1, b))), add(frac(1, a), frac(1, b))],
-      explanation: `仕事全体を1とすると、1日の仕事量はAが ${m(frac(1, a))}、Bが ${m(frac(1, b))}。全体 ÷ 2人の1日の仕事量の和`,
+      correct: div(n(1), both),
+      wrongs: [
+        [
+          div(add(n(a), n(b)), n(2)),
+          `日数を平均しています。これだと、A1人でする ${a}日 より長くなってしまいます。2人ですれば、A1人のときより早く終わるはずです。`,
+        ],
+        [
+          div(n(1), sub(frac(1, a), frac(1, b))),
+          `仕事量を引いています。引くのは、水を入れながら抜くときのように、片方が仕事を減らす場合です。2人で協力するときは足します。`,
+        ],
+        [both, `これは2人が1日にする仕事の量です。日数を出すには、全体の1をこの量で割ります。`],
+      ],
+      idea: `日数どうしは、そのまま足したり平均したりできません。仕事全体を1とおいて、「1日にどれだけ進むか」に直してから足します。`,
+      steps: [
+        `Aは ${a}日で全体の1を終えるので、1日に ${m(frac(1, a))} 進む。Bは1日に ${m(frac(1, b))} 進む。`,
+        `2人で一緒にすると、1日に ${m(both)} 進む。`,
+        `日数 = 全体の仕事 ÷ 1日に進む量 なので、1をこの和で割る。`,
+      ],
+      point: `「1人だと○日、2人だと何日？」は、1 ÷ (1/○ ＋ 1/△) です。答えが、速い人1人の日数より短くなるかも確かめましょう。`,
     };
   }),
 
@@ -167,11 +292,31 @@ export const SETUP_GENERATORS: Generator[] = [
     const a = int(rand, 4, 15);
     const b = int(rand, 6, 30);
     if (a >= b) throw new Retry();
+    const net = sub(frac(1, a), frac(1, b));
     return {
       prompt: `空の水槽を給水管Aだけで満水にするのに${a}分、満水の水槽を排水管Bだけで空にするのに${b}分かかる。空の水槽にAで給水しながらBで排水したとき、満水になるまでの時間（分）`,
-      correct: div(n(1), sub(frac(1, a), frac(1, b))),
-      wrongs: [div(n(1), add(frac(1, a), frac(1, b))), sub(n(b), n(a)), div(add(n(a), n(b)), n(2))],
-      explanation: `1分あたり ${m(frac(1, a))} 入って ${m(frac(1, b))} 出ていく。全体 ÷ 給水量と排水量の差`,
+      correct: div(n(1), net),
+      wrongs: [
+        [
+          div(n(1), add(frac(1, a), frac(1, b))),
+          `入る量と出る量を足しています。足すのは、AもBも水を入れる管のときです。Bは水を抜くので、引きます。`,
+        ],
+        [
+          sub(n(b), n(a)),
+          `かかる時間どうしを引いています。時間のままでは引けないので、「1分に入る量・出る量」に直してから引きます。`,
+        ],
+        [
+          div(add(n(a), n(b)), n(2)),
+          `かかる時間を平均しています。時間は平均できないので、「1分に入る量・出る量」に直して考えます。`,
+        ],
+      ],
+      idea: `満水の量を1とおいて、「1分間に水がどれだけ増えるか」を考えます。Aで入る量からBで出る量を引いた分が、実際にたまる量です。`,
+      steps: [
+        `Aは ${a}分で満水にするので、1分に ${m(frac(1, a))} 入る。`,
+        `Bは ${b}分で空にするので、1分に ${m(frac(1, b))} 出ていく。`,
+        `1分にたまる量は ${m(net)}。満水の1を、この量で割る。`,
+      ],
+      point: `仕事算と同じく、1 ÷ (1分あたりの量) で解きます。両方とも入れるなら足し、片方が抜くなら引きます。`,
     };
   }),
 
@@ -181,26 +326,60 @@ export const SETUP_GENERATORS: Generator[] = [
     const a = int(rand, 1, 6) * 100;
     const b = int(rand, 1, 6) * 100;
     if (x === y) throw new Retry();
+    const salt = add(mul(n(a), n(x)), mul(n(b), n(y)));
+    const all = add(n(a), n(b));
     return {
       prompt: `${x}%の食塩水${a}gと${y}%の食塩水${b}gを混ぜた。できた食塩水の濃度（%）`,
-      correct: div(add(mul(n(a), n(x)), mul(n(b), n(y))), add(n(a), n(b))),
+      correct: div(salt, all),
       wrongs: [
-        div(add(n(x), n(y)), n(2)),
-        div(add(mul(n(a), n(x)), mul(n(b), n(y))), n(100)),
-        div(add(n(a * x), n(b * y)), mul(n(a), n(b))),
+        [
+          div(add(n(x), n(y)), n(2)),
+          `濃度をそのまま平均しています。これが正しいのは、2つの重さが同じときだけです。ここでは ${a}g と ${b}g で重さが違います。`,
+        ],
+        [
+          div(salt, n(100)),
+          `これは、混ぜたあとに入っている食塩の重さ（g）です。濃度にするには、食塩水全体の重さで割ります。`,
+        ],
+        [
+          div(add(n(a * x), n(b * y)), mul(n(a), n(b))),
+          `割る数で、重さどうしを掛けています。混ぜたあとの全体の重さは、足し算の ${m(all)} です。`,
+        ],
       ],
-      explanation: `食塩の量どうしを足してから、食塩水全体の重さで割る。濃度どうしを平均するのは、重さが同じときだけ`,
+      idea: `濃度(%) = 食塩の重さ ÷ 食塩水全体の重さ × 100 です。混ぜても食塩の重さは変わらないので、食塩と全体をそれぞれ足してから割ります。`,
+      steps: [
+        `食塩の重さ = 全体の重さ × 濃度 ÷ 100。合計は ${m(`\\left(${salt.tex}\\right)\\div 100`)} g。`,
+        `混ぜたあとの全体の重さは ${m(all)} g。`,
+        `食塩の合計 ÷ 全体 × 100 で濃度になる。食塩を出すときの「÷100」と最後の「×100」は打ち消し合うので、どちらも書かなくてよい。`,
+      ],
+      point: `混ぜる問題は、(重さ×濃度 の合計) ÷ (重さの合計) です。濃度だけを足して2で割る式は、重さが同じとき以外は誤りです。`,
     };
   }),
 
   template('at-least-one', '確率（少なくとも1回）', (rand) => {
     const k = int(rand, 2, 4);
     const face = int(rand, 1, 6);
+    const none = pow(frac(5, 6), k);
     return {
       prompt: `サイコロを${k}回投げて、${face}の目が少なくとも1回出る確率`,
-      correct: sub(n(1), pow(frac(5, 6), k)),
-      wrongs: [frac(k, 6), pow(frac(1, 6), k), sub(n(1), pow(frac(1, 6), k))],
-      explanation: `「少なくとも1回」は、1 −（1回も出ない確率）。1回も出ない確率は ${m(pow(frac(5, 6), k))}`,
+      correct: sub(n(1), none),
+      wrongs: [
+        [
+          frac(k, 6),
+          `${m(frac(1, 6))} を${k}回分足しています。2回以上出る場合を重ねて数えてしまいます。この考え方だと、6回投げれば確率1（必ず出る）になってしまいます。`,
+        ],
+        [pow(frac(1, 6), k), `これは「${k}回とも${face}の目が出る」確率です。1回だけ出る場合なども含める必要があります。`],
+        [
+          sub(n(1), pow(frac(1, 6), k)),
+          `1から引く確率が違います。${m(pow(frac(1, 6), k))} は「${k}回とも出る」確率です。「少なくとも1回出る」の反対は「1回も出ない」です。`,
+        ],
+      ],
+      idea: `「少なくとも1回」は、1回出る場合、2回出る場合…と何通りもあります。反対の「1回も出ない」なら1通りなので、全体の1からそれを引くほうが簡単です。`,
+      steps: [
+        `1回投げて${face}の目が出ない確率は ${m(frac(5, 6))}（残り5つの目のどれかが出る）。`,
+        `${k}回とも出ない確率は、${m(frac(5, 6))} を${k}回掛けて ${m(none)}。`,
+        `「少なくとも1回出る」はその反対なので、1から引く。`,
+      ],
+      point: `「少なくとも」を見たら、1 −（1回も起きない確率）です。引くのは「全部起きる確率」ではないことに注意します。`,
     };
   }),
 
@@ -212,11 +391,23 @@ export const SETUP_GENERATORS: Generator[] = [
       prompt: `赤玉${r}個と白玉${w}個が入った袋から、同時に2個取り出す。2個が同じ色である確率`,
       correct: frac(add(comb(r, 2), comb(w, 2)), comb(t, 2)),
       wrongs: [
-        add(pow(frac(r, t), 2), pow(frac(w, t), 2)),
-        frac(comb(r, 2), comb(t, 2)),
-        frac(mul(comb(r, 2), comb(w, 2)), comb(t, 2)),
+        [
+          add(pow(frac(r, t), 2), pow(frac(w, t), 2)),
+          `これは、1個目を袋に戻してから2個目を取り出すときの式です。同時に取り出すときは、戻しません。`,
+        ],
+        [frac(comb(r, 2), comb(t, 2)), `「2個とも赤」の確率だけです。「2個とも白」も同じ色なので、足す必要があります。`],
+        [
+          frac(mul(comb(r, 2), comb(w, 2)), comb(t, 2)),
+          `赤2個と白2個の選び方を掛けています。掛けるのは、両方が一緒に起きるときです。ここは「赤2個」か「白2個」のどちらかなので、足します。`,
+        ],
       ],
-      explanation: `「赤2個」と「白2個」は同時には起きないので、場合の数を足す。同時に取り出すので戻さない（2乗にはならない）`,
+      idea: `確率 = あてはまる取り出し方 ÷ すべての取り出し方 です。同時に取り出すときは順番がないので、取り出し方は組み合わせ（C）で数えます。`,
+      steps: [
+        `すべての取り出し方は、${t}個から2個を選ぶので ${m(comb(t, 2))} 通り。（C は順番を区別しない選び方の数で、${m(`${comb(t, 2).tex}=${frac(mul(n(t), n(t - 1)), mul(n(2), n(1))).tex}`)} と計算する）`,
+        `2個とも赤は ${m(comb(r, 2))} 通り、2個とも白は ${m(comb(w, 2))} 通り。`,
+        `「赤2個」か「白2個」のどちらかなので、2つを足して、すべての取り出し方で割る。`,
+      ],
+      point: `「同時に」とあれば組み合わせ C を使います。「AまたはB」は足し、「AもBも」は掛けます。「同じ色」は、色ごとに数えて足します。`,
     };
   }),
 
@@ -225,8 +416,24 @@ export const SETUP_GENERATORS: Generator[] = [
     return {
       prompt: `${k}人の中から、委員長と副委員長を1人ずつ選ぶ方法の数`,
       correct: perm(k, 2),
-      wrongs: [comb(k, 2), mul(n(k), n(2)), pow(n(k), 2)],
-      explanation: `委員長と副委員長は役割が違うので、選ぶ順番で区別する順列`,
+      wrongs: [
+        [
+          comb(k, 2),
+          `C は役割を区別しない選び方です。これだと「Xさんが委員長、Yさんが副委員長」とその逆を、同じ1通りと数えてしまいます。`,
+        ],
+        [
+          mul(n(k), n(2)),
+          `役職の数の2を掛けています。委員長が決まったあと、副委員長の選び方は残りの ${k - 1}通りなので、掛けるのは ${k - 1} です。`,
+        ],
+        [pow(n(k), 2), `これだと、同じ人が委員長と副委員長を兼ねる場合も入ってしまいます。2人目は、残りの ${k - 1}人から選びます。`],
+      ],
+      idea: `委員長と副委員長は役割が違うので、同じ2人でも、どちらが委員長かで別の選び方になります。このように区別して選ぶときは、順列（P）を使います。`,
+      steps: [
+        `委員長の選び方は ${k}通り。`,
+        `副委員長は、委員長になった人を除く ${k - 1}人から選ぶので ${k - 1}通り。`,
+        `全部で ${m(mul(n(k), n(k - 1)))} 通り。「${k}人から2人を、区別して選ぶ」ことを ${m(perm(k, 2))} と書く。`,
+      ],
+      point: `選んだ人を入れ替えると別の結果になるなら P、ならないなら C です。「委員長と副委員長」「1位と2位」「一列に並べる」は P です。`,
     };
   }),
 
@@ -236,8 +443,24 @@ export const SETUP_GENERATORS: Generator[] = [
     return {
       prompt: `${k}人の中から、${r}人の代表を選ぶ方法の数`,
       correct: comb(k, r),
-      wrongs: [perm(k, r), mul(n(k), n(r)), fact(r)],
-      explanation: `代表に役割の違いはないので、選ぶ順番を区別しない組み合わせ`,
+      wrongs: [
+        [
+          perm(k, r),
+          `P は選ぶ順番を区別する数え方です。代表に役割の違いはないので、同じ${r}人の組を ${m(fact(r))} 回ずつ数えてしまいます。`,
+        ],
+        [
+          mul(n(k), n(r)),
+          `全体の人数と選ぶ人数を掛けただけです。1人目は ${k}通り、2人目は ${k - 1}通りと、1人ずつ減らしながら掛ける必要があります。`,
+        ],
+        [fact(r), `これは、選ばれた${r}人を一列に並べる方法の数です。${k}人から誰を選ぶかが入っていません。`],
+      ],
+      idea: `代表どうしに役割の違いはないので、同じ${r}人なら、どの順番で選んでも1通りです。このように区別しないで選ぶときは、組み合わせ（C）を使います。`,
+      steps: [
+        `まず順番を区別して選ぶと ${m(perm(k, r))} 通り。`,
+        `同じ${r}人の組が、選ぶ順番の違いで ${m(fact(r))} 回ずつ重なって数えられている。`,
+        `重なりを割って ${m(frac(perm(k, r), fact(r)))} 通り。これを ${m(comb(k, r))} と書く。`,
+      ],
+      point: `選んだ人を入れ替えても結果が同じなら C です。「代表を○人」「○人の組」「同時に取り出す」は C、役職や順位がつけば P です。`,
     };
   }),
 
@@ -246,8 +469,24 @@ export const SETUP_GENERATORS: Generator[] = [
     return {
       prompt: `${k}人が円形のテーブルに等間隔に座る並び方の数（回転して同じになるものは同じとみなす）`,
       correct: fact(k - 1),
-      wrongs: [fact(k), div(fact(k - 1), n(2)), mul(n(k), n(k - 1))],
-      explanation: `1人を固定すると、残り${k - 1}人を一列に並べるのと同じ`,
+      wrongs: [
+        [
+          fact(k),
+          `これは${k}人が一列に並ぶ方法の数です。円形では、全員が1つずつ席をずらしても同じ並び方なので、${k}回ずつ重ねて数えてしまいます。`,
+        ],
+        [
+          div(fact(k - 1), n(2)),
+          `2で割るのは、ネックレスのように裏返せるものを並べるときです。テーブルに座る人は裏返せないので、2で割りません。`,
+        ],
+        [mul(n(k), n(k - 1)), `これは${k}人から2人を選んで並べる数です。${k}人全員の並び方を数える必要があります。`],
+      ],
+      idea: `円形では、回転して同じになる並び方を1通りと数えます。そこで、1人の席を先に決めてしまえば、回転による重なりがなくなります。`,
+      steps: [
+        `誰か1人の席を固定する。`,
+        `残りの ${k - 1}人を、残りの ${k - 1}席に順番に並べる。`,
+        `${k - 1}人の並べ方は、${k - 1}から1までを全部掛けた ${m(fact(k - 1))} 通り。`,
+      ],
+      point: `「円形」「輪になる」とあれば (人数−1)! です。一列なら 人数! のままです。`,
     };
   }),
 
@@ -257,11 +496,28 @@ export const SETUP_GENERATORS: Generator[] = [
     const a = both + int(rand, 2, 12) * 5;
     const b = both + int(rand, 2, 12) * 5;
     if (a + b - both >= total) throw new Retry();
+    const either = sub(add(n(a), n(b)), n(both));
     return {
       prompt: `${total}人に調査した。Aを持っている人は${a}人、Bを持っている人は${b}人、両方持っている人は${both}人。どちらも持っていない人数`,
-      correct: sub(n(total), sub(add(n(a), n(b)), n(both))),
-      wrongs: [sub(n(total), add(n(a), n(b))), sub(n(total), add(add(n(a), n(b)), n(both))), sub(add(n(a), n(b)), n(both))],
-      explanation: `AかBの少なくとも一方を持つ人は ${a}+${b}−${both}（両方の人を2回数えないよう引く）。全体からそれを引く`,
+      correct: sub(n(total), either),
+      wrongs: [
+        [
+          sub(n(total), add(n(a), n(b))),
+          `両方持っている ${both}人を、Aの人数とBの人数の両方で引いています。2回引いているので、1回分を戻す必要があります。`,
+        ],
+        [
+          sub(n(total), add(add(n(a), n(b)), n(both))),
+          `両方持っている ${both}人は、Aの ${a}人にもBの ${b}人にも、すでに入っています。さらに足すと、3回数えることになります。`,
+        ],
+        [either, `これは「AかBの少なくとも一方を持っている人」の数です。どちらも持っていない人は、全体からこれを引きます。`],
+      ],
+      idea: `「どちらも持っていない人」は、全体から「少なくとも一方を持っている人」を引いて求めます。持っている人を数えるときは、両方持っている人の重なりに注意します。`,
+      steps: [
+        `Aの ${a}人とBの ${b}人を足すと、両方持っている ${both}人を2回数えてしまう。`,
+        `1回分を引いて、少なくとも一方を持っている人は ${m(either)} 人。`,
+        `全体の ${total}人から、この人数を引く。`,
+      ],
+      point: `「どちらも〜ない」は、全体 −（A＋B−両方）です。2つの丸が重なった図を思い浮かべて、重なりを1回だけ引きます。`,
     };
   }),
 
@@ -270,15 +526,35 @@ export const SETUP_GENERATORS: Generator[] = [
     const k = int(rand, 5, 20);
     const d = int(rand, 1, 4);
     const total = k + int(rand, 3, 20);
+    const over = total - k;
+    const offPrice = mul(n(p), n(1 - rate(d)));
+    const full = mul(n(p), n(k));
     return {
       prompt: `入館料は1人${p}円で、${k}人を超えた分は1人あたり${d}割引きになる。${total}人で入館したときの合計`,
-      correct: add(mul(n(p), n(k)), mul(mul(n(p), n(1 - rate(d))), n(total - k))),
+      correct: add(full, mul(offPrice, n(over))),
       wrongs: [
-        mul(mul(n(p), n(1 - rate(d))), n(total)),
-        add(mul(n(p), n(k)), mul(mul(n(p), n(rate(d))), n(total - k))),
-        sub(mul(n(p), n(total)), mul(n(p), n(1 - rate(d)))),
+        [
+          mul(offPrice, n(total)),
+          `${total}人全員を割引きにしています。割引きになるのは「${k}人を超えた分」の ${over}人だけです。`,
+        ],
+        [
+          add(full, mul(mul(n(p), n(rate(d))), n(over))),
+          `${d}割引きを ×${fmt(rate(d))} にしています。それは値引きされる額です。払うのは残りの${10 - d}割なので、×${fmt(1 - rate(d))} です。`,
+        ],
+        [
+          sub(mul(n(p), n(total)), offPrice),
+          `全員分の定価から、割引き後の1人分の料金を引いています。定価の合計から引くなら、値引き額 ${m(mul(n(p), n(rate(d))))} の ${over}人分です。`,
+        ],
       ],
-      explanation: `定価の人（${k}人）と割引きの人（${total}−${k}人）に分けて計算する。${d}割引きは ×${fmt(1 - rate(d))}`,
+      idea: `割引きになるのは、${k}人を超えた分の人だけです。定価の人と割引きの人に分けて、それぞれの料金を足します。`,
+      steps: [
+        `はじめの ${k}人は定価なので ${m(full)} 円。`,
+        `超えた分は ${total}−${k}＝${over}人。1人の料金は、${d}割引きなので ${m(offPrice)} 円。`,
+        `割引きの ${over}人分を出して、定価の ${k}人分に足す。`,
+      ],
+      point: `「○人を超えた分は」とあれば、定価の人と割引きの人に分けます。「○人以上なら全員」とあるときは、全員に割引きをかけます。`,
     };
   }),
+
+  ...SETUP_EXTRA,
 ];

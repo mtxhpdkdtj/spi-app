@@ -54,7 +54,13 @@ for (const [type, gens] of Object.entries(DRILL_GENERATORS)) {
         const correct = q.values[q.answerIndex];
         const dup = q.values.filter((v) => Math.abs(v - correct) <= 1e-9 * Math.max(1, Math.abs(correct)));
         assert.equal(dup.length, 1, `${where} 正解と同じ値の誤答: ${q.options}`);
-        for (const text of [q.prompt, q.explanation, ...q.options]) {
+        // 立式ドリルは、手順・見分け方と、すべての誤答の理由がそろっている
+        if (type === 'setup') {
+          assert.ok(q.guide.steps.length >= 3 && q.guide.point, where);
+          q.guide.notes.forEach((note, j) => assert.equal(note === '', j === q.answerIndex, `${where} 選択肢${j}: ${note}`));
+        }
+        const guide = q.guide ? [...q.guide.steps, q.guide.point, ...q.guide.notes] : [];
+        for (const text of [q.prompt, q.explanation, ...q.options, ...guide]) {
           assert.ok(!/NaN|undefined|Infinity|null/.test(text), `${where}: ${text}`);
           assertTex(text, where);
         }
@@ -86,6 +92,82 @@ test('暗算の答えは独立に計算した値と一致する', () => {
     const [, a, b] = q.prompt.match(/^(\d+) × (\d+)/);
     assert.equal(Number(q.options[q.answerIndex]), Number(a) * Number(b), q.prompt);
   }
+});
+
+/** 0〜n-1 から r 個を選ぶ組をすべて列挙する */
+function subsets(n, r, from = 0) {
+  if (r === 0) return [[]];
+  const out = [];
+  for (let i = from; i <= n - r; i++) for (const rest of subsets(n, r - 1, i + 1)) out.push([i, ...rest]);
+  return out;
+}
+/** n 人の並び方をすべて列挙し、0番と1番が隣り合うものを数える */
+function countAdjacent(n) {
+  let count = 0;
+  const walk = (line, used) => {
+    if (line.length === n) {
+      if (Math.abs(line.indexOf(0) - line.indexOf(1)) === 1) count++;
+      return;
+    }
+    for (let i = 0; i < n; i++) if (!(used & (1 << i))) walk([...line, i], used | (1 << i));
+  };
+  walk([], 0);
+  return count;
+}
+const adjacent = Object.fromEntries([4, 5, 6, 7, 8].map((k) => [k, countAdjacent(k)]));
+
+// 正解の値 v を問題文の条件に当てはめる（または数え上げる）。[計算結果, 問題文の値] が一致すればよい。
+// 引数は、問題文に出てくる数を順に並べたもの
+const CHECKS = {
+  'list-price': (v, c, d, g) => [(v * (10 - d)) / 10 - c, g],
+  'share-reverse': (v, x, y, c) => [(((v * x) / 100) * y) / 100, c],
+  installment: (v, one, a, k) => [one / a + v * k, 1],
+  minutes: (v, speed, t) => [v / (speed / 60), t],
+  'time-gap': (v, a, b, t) => [v / a - v / b, t],
+  'pass-by': (v, l1, v1, l2, v2) => [v * v1 + v * v2, l1 + l2],
+  'work-rest': (v, a, b, k) => [k / a + v / b, 1],
+  dilute: (v, x, a, w) => [((a + w) * v) / 100, (a * x) / 100],
+  'add-salt': (v, x, a, s) => [((a + s) * v) / 100, (a * x) / 100 + s],
+  'draw-twice': (v, t, r) => {
+    const pairs = subsets(t, 2);
+    return [v, pairs.filter(([i, j]) => i < r && j < r).length / pairs.length];
+  },
+  'one-each': (v, r, w) => {
+    const pairs = subsets(r + w, 2);
+    return [v, pairs.filter(([i, j]) => i < r && j >= r).length / pairs.length];
+  },
+  'at-least-comb': (v, b, g, k) => [v, subsets(b + g, k).filter((s) => s.some((i) => i >= b)).length],
+  adjacent: (v, k) => [v, adjacent[k]],
+  'total-average': (v, a, x, b, y) => [v * (a + b), a * x + b * y],
+  'next-score': (v, full, k, x, k1, y) => [(k * x + v) / k1, y],
+  'two-prices': (v, one, p, one2, q, k, total) => [p * (k - v) + q * v, total],
+  surplus: (v, one, a, r, one2, b, s) => [a * v + r, b * v - s],
+  trees: (v, length, d) => [(v - 1) * d, length],
+};
+
+test('立式ドリルの追加の型は、正解の値が問題文の条件を満たす', () => {
+  for (const [kind, check] of Object.entries(CHECKS)) {
+    const gen = DRILL_GENERATORS.setup.find((g) => g.kind === kind);
+    assert.ok(gen, kind);
+    const rand = seeded(kind.length * 104729);
+    for (let i = 0; i < 200; i++) {
+      const q = generate(gen, rand);
+      const v = q.values[q.answerIndex];
+      const [got, want] = check(v, ...q.prompt.match(/\d+(?:\.\d+)?/g).map(Number));
+      assert.ok(Math.abs(got - want) < 1e-6 * Math.max(1, Math.abs(want)), `${kind}: ${q.prompt} ${got} ≠ ${want}`);
+      // 個数・人数・本数を答える問題は、割り切れる数値になっている
+      if (['two-prices', 'surplus', 'trees', 'share-reverse', 'time-gap'].includes(kind)) {
+        assert.ok(Math.abs(v - Math.round(v)) < 1e-6, `${kind}: ${v}`);
+      }
+    }
+  }
+});
+
+test('立式ドリルは36種類で、種類の ID と名前が重複しない', () => {
+  const gens = DRILL_GENERATORS.setup;
+  assert.equal(gens.length, 36);
+  assert.equal(new Set(gens.map((g) => g.kind)).size, 36);
+  assert.equal(new Set(gens.map((g) => g.label)).size, 36);
 });
 
 test('1セットは10問で、同じ型が続かない', () => {
