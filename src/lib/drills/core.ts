@@ -18,6 +18,8 @@ export function shuffle<T>(rand: Rand, arr: readonly T[]): T[] {
 export interface Choice {
   label: string;
   value: number;
+  /** 誤答の場合、それが違う理由 */
+  note?: string;
 }
 
 export const OPTION_COUNT = 4;
@@ -31,7 +33,11 @@ const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Mat
  * 正解と誤答候補から4択を作る。
  * 誤答のうち、正解と同じ値・同じ表示になるもの（数値の組み合わせで偶然一致したもの）は捨てる
  */
-export function choices(rand: Rand, correct: Choice, wrongs: Choice[]): { options: string[]; answerIndex: number; values: number[] } {
+export function choices(
+  rand: Rand,
+  correct: Choice,
+  wrongs: Choice[],
+): { options: string[]; answerIndex: number; values: number[]; notes: string[] } {
   const picked: Choice[] = [];
   for (const w of wrongs) {
     if (!Number.isFinite(w.value) || w.value <= 0) continue;
@@ -41,7 +47,12 @@ export function choices(rand: Rand, correct: Choice, wrongs: Choice[]): { option
   }
   if (picked.length < OPTION_COUNT - 1) throw new Retry();
   const all = shuffle(rand, [correct, ...picked]);
-  return { options: all.map((c) => c.label), answerIndex: all.indexOf(correct), values: all.map((c) => c.value) };
+  return {
+    options: all.map((c) => c.label),
+    answerIndex: all.indexOf(correct),
+    values: all.map((c) => c.value),
+    notes: all.map((c) => c.note ?? ''),
+  };
 }
 
 export interface Generator {

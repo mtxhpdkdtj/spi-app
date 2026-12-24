@@ -137,8 +137,20 @@ export interface DrillQuestion {
   answerIndex: number;
   /** 各選択肢の値。同じ値の誤答が混ざっていないことの確認に使う */
   values: number[];
+  /** 解説。立式ドリルでは「考え方」 */
   explanation: string;
+  /** 立式ドリルの詳しい解説 */
+  guide?: DrillGuide;
   targetSec: number;
+}
+
+export interface DrillGuide {
+  /** 式の立て方（この問題の数値を使った手順） */
+  steps: string[];
+  /** 次に同じ型の問題を見分けるコツ */
+  point: string;
+  /** 選択肢ごとの、違う理由。正解の位置は空文字 */
+  notes: string[];
 }
 
 /** 型ごとの成績。キーは "mental:percent" のように種類と型をつないだもの */
