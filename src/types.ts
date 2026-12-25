@@ -116,13 +116,27 @@ export interface MemoryStore {
 // ---------------------------------------------------------------------------
 
 /** 暗記カードの種類 */
-export type DeckId = 'idiom' | 'formula';
+export type DeckId = 'idiom' | 'formula' | 'phrase';
 
 /** 端末に保存する、クイズ以外の学習記録 */
 export interface Learning {
   idiom: MemoryStore;
   formula: MemoryStore;
   drills: DrillStats;
+  phrases: Phrase[];
+  phrase: MemoryStore;
+}
+
+/** 利用者が追加する英語フレーズ */
+export interface Phrase {
+  id: string;
+  en: string;
+  ja: string;
+  /** 使う場面。なければ空文字 */
+  scene: string;
+  difficulty: Difficulty;
+  /** 追加した学習日 */
+  added: number;
 }
 
 /** mental: 暗算 / setup: 立式 */

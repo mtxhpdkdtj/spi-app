@@ -172,15 +172,32 @@ export function sanitizeHistory(data: unknown): History | null {
   return result;
 }
 
+/** バックアップをJSONファイルとして保存する */
+export function downloadBackup(history: History, learning: Learning): void {
+  const json = JSON.stringify(buildBackup(history, learning), null, 2);
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `spi-history-${stamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function buildBackup(history: History, learning: Learning) {
   return {
     app: 'spi-app',
-    version: 4,
+    version: 5,
     exportedAt: new Date().toISOString(),
     history,
     // 熟語の暗記の記録は v3 から "memory" という名前で保存している
     memory: learning.idiom,
     formulas: learning.formula,
     drills: learning.drills,
+    phrases: learning.phrases,
+    phraseMemory: learning.phrase,
   };
 }
