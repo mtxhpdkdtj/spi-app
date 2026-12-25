@@ -11,10 +11,11 @@ import {
   summarize,
   summarizeJukugo,
 } from '../lib/stats';
-import { buildBackup, sanitizeHistory } from '../lib/storage';
+import { sanitizeHistory } from '../lib/storage';
 import { IDIOMS } from '../lib/idioms';
 import { FORMULAS } from '../lib/formulas';
 import { planToday, sanitizeMemory, summarizeMemory } from '../lib/memory';
+import { sanitizePhrases } from '../lib/phrases';
 import { DRILL_SIZE, sanitizeDrillStats, summarizeDrill } from '../lib/drills';
 import MemoryPanel from './MemoryPanel';
 
@@ -27,6 +28,7 @@ interface Props {
   onStartCards: (deck: DeckId, extraNew?: number) => void;
   onChangeCards: (deck: DeckId, store: MemoryStore) => void;
   onStartDrill: (type: DrillType) => void;
+  onBackup: () => void;
   /** バックアップに含まれていなかった記録は undefined */
   onRestore: (history: History, learning: Partial<Learning>) => void;
   onResetHistory: () => void;
@@ -41,6 +43,7 @@ export default function Home({
   onStartCards,
   onChangeCards,
   onStartDrill,
+  onBackup,
   onRestore,
   onResetHistory,
 }: Props) {
@@ -56,18 +59,7 @@ export default function Home({
   const reviewCount = pickDailyReview(questions, history).length;
 
   const handleBackup = () => {
-    const json = JSON.stringify(buildBackup(history, learning), null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const d = new Date();
-    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `spi-history-${stamp}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onBackup();
     setMessage({ type: 'ok', text: 'バックアップをダウンロードしました。' });
   };
 
@@ -82,11 +74,15 @@ export default function Home({
         idiom: sanitizeMemory(json?.memory) ?? undefined,
         formula: sanitizeMemory(json?.formulas) ?? undefined,
         drills: sanitizeDrillStats(json?.drills) ?? undefined,
+        phrases: sanitizePhrases(json?.phrases) ?? undefined,
+        phrase: sanitizeMemory(json?.phraseMemory) ?? undefined,
       };
       if (!data) throw new Error('invalid');
       const n = Object.keys(data).length;
       const extra = restored.idiom || restored.formula || restored.drills;
-      const label = extra ? `${n}問分の履歴と暗記・ドリルの記録` : `${n}問分の履歴`;
+      const label =
+        (extra ? `${n}問分の履歴と暗記・ドリルの記録` : `${n}問分の履歴`) +
+        (restored.phrases ? `、英語フレーズ${restored.phrases.length}個` : '');
       if (!window.confirm(`${label}を復元します。現在の${extra ? '記録' : '履歴'}は上書きされます。よろしいですか？`)) return;
       onRestore(data, restored);
       setMessage({ type: 'ok', text: `${label}を復元しました。` });
@@ -96,7 +92,7 @@ export default function Home({
   };
 
   const handleReset = () => {
-    if (!window.confirm('学習履歴と暗記・ドリルの記録をすべて削除します。この操作は取り消せません。よろしいですか？')) return;
+    if (!window.confirm('学習履歴と暗記・ドリルの記録をすべて削除します（英語フレーズは残ります）。この操作は取り消せません。よろしいですか？')) return;
     onResetHistory();
     setMessage({ type: 'ok', text: '学習履歴をリセットしました。' });
   };

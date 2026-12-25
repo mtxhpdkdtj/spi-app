@@ -1,7 +1,8 @@
-export type Tab = 'home' | 'list';
+export type Tab = 'home' | 'english' | 'list';
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'home', label: 'ホーム', icon: '🏠' },
+  { id: 'english', label: '英語', icon: '💬' },
   { id: 'list', label: '一覧・分析', icon: '📊' },
 ];
 

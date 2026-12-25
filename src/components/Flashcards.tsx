@@ -28,6 +28,8 @@ interface Props<T extends SrsItem> {
   today: number;
   onChange: (store: MemoryStore) => void;
   onHome: () => void;
+  /** 戻り先のタブ名 */
+  homeLabel?: string;
 }
 
 interface Item<T> {
@@ -58,7 +60,15 @@ const GRADES: { grade: Grade; label: string; style: string }[] = [
   { grade: 4, label: '余裕', style: 'bg-blue-600 active:bg-blue-700' },
 ];
 
-export default function Flashcards<T extends SrsItem>({ items, deck, store, today, onChange, onHome }: Props<T>) {
+export default function Flashcards<T extends SrsItem>({
+  items,
+  deck,
+  store,
+  today,
+  onChange,
+  onHome,
+  homeLabel = 'ホーム',
+}: Props<T>) {
   const [session, setSession] = useState<Session<T>>(() => ({
     queue: items.map((item) => {
       const before = store.cards[item.id];
@@ -113,7 +123,15 @@ export default function Flashcards<T extends SrsItem>({ items, deck, store, toda
 
   if (session.queue.length === 0) {
     return (
-      <Summary session={session} deck={deck} store={store} today={today} undoButton={undoButton} onHome={onHome} />
+      <Summary
+        session={session}
+        deck={deck}
+        store={store}
+        today={today}
+        undoButton={undoButton}
+        onHome={onHome}
+        homeLabel={homeLabel}
+      />
     );
   }
 
@@ -129,7 +147,7 @@ export default function Flashcards<T extends SrsItem>({ items, deck, store, toda
             onClick={onHome}
             className="flex h-11 items-center rounded-lg px-3 text-sm font-medium text-blue-600 active:bg-blue-50"
           >
-            ‹ ホーム
+            ‹ {homeLabel}
           </button>
           <div className="text-sm font-semibold tabular-nums text-slate-700">
             {session.done.length} / {total}
@@ -222,6 +240,7 @@ function Summary<T extends SrsItem>(props: {
   today: number;
   undoButton: ReactNode;
   onHome: () => void;
+  homeLabel: string;
 }) {
   const { session, deck, store, today } = props;
   const c = deck.counter;
@@ -281,7 +300,7 @@ function Summary<T extends SrsItem>(props: {
           onClick={props.onHome}
           className="h-14 w-full rounded-2xl bg-blue-600 text-lg font-bold text-white shadow-sm active:bg-blue-700"
         >
-          ホームへ戻る
+          {props.homeLabel}へ戻る
         </button>
         {props.undoButton}
       </div>

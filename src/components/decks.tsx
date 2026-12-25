@@ -1,4 +1,4 @@
-import type { FormulaCard, Idiom, PromptKind } from '../types';
+import type { FormulaCard, Idiom, Phrase, PromptKind } from '../types';
 import { fillBlank } from '../lib/idioms';
 import { promptKind } from '../lib/memory';
 import type { Deck } from './Flashcards';
@@ -95,4 +95,45 @@ export const formulaDeck: Deck<FormulaCard> = {
     title: <MathText text={c.fronts[0]} />,
     detail: <MathText text={c.formula} />,
   }),
+};
+
+// ---------------------------------------------------------------------------
+// 英語フレーズ
+// ---------------------------------------------------------------------------
+
+function speak(en: string) {
+  const u = new SpeechSynthesisUtterance(en.replace(/\s*(?:\.{3}|…)\s*/g, ' '));
+  u.lang = 'en-US';
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+export const phraseDeck: Deck<Phrase> = {
+  counter: '個',
+  face: (p) => ({
+    label: '英語で言うと？（声に出す）',
+    prompt: (
+      <>
+        <p className="text-2xl font-bold leading-relaxed text-slate-900">{p.ja}</p>
+        {p.scene && <p className="mt-3 text-sm text-slate-500">場面：{p.scene}</p>}
+      </>
+    ),
+    answer: (
+      <>
+        <p lang="en" className="break-words text-2xl font-bold leading-relaxed text-slate-900">
+          {p.en}
+        </p>
+        {'speechSynthesis' in window && (
+          <button
+            type="button"
+            onClick={() => speak(p.en)}
+            className="mt-4 h-11 rounded-xl px-4 text-sm font-semibold text-teal-800 ring-1 ring-teal-700 active:bg-teal-50"
+          >
+            発音を聞く
+          </button>
+        )}
+      </>
+    ),
+  }),
+  summary: (p) => ({ title: <span lang="en">{p.en}</span>, detail: p.ja }),
 };

@@ -12,10 +12,11 @@ import type {
   ListFilter,
   MemoryStore,
   MissReason,
+  Phrase,
   Question,
   QuizSource,
 } from './types';
-import { clearHistory, loadHistory, recordAnswer, recordMissReason, saveHistory } from './lib/storage';
+import { clearHistory, downloadBackup, loadHistory, recordAnswer, recordMissReason, saveHistory } from './lib/storage';
 import { DEFAULT_FILTER, pickDailyReview, pickQuestions, shuffle } from './lib/stats';
 import { IDIOMS } from './lib/idioms';
 import { FORMULAS } from './lib/formulas';
@@ -29,11 +30,13 @@ import {
   saveMemory,
   studyDay,
 } from './lib/memory';
+import { PHRASE_STORE_KEY, loadPhrases, markBackup, savePhrases } from './lib/phrases';
 import { buildDrill, loadDrillStats, recordDrill, saveDrillStats } from './lib/drills';
 import Home from './components/Home';
 import Flashcards from './components/Flashcards';
 import Drill from './components/Drill';
-import { formulaDeck, idiomDeck } from './components/decks';
+import { formulaDeck, idiomDeck, phraseDeck } from './components/decks';
+import English from './components/English';
 import Quiz from './components/Quiz';
 import Result from './components/Result';
 import QuestionList from './components/QuestionList';
@@ -45,12 +48,14 @@ const BY_ID = new Map(QUESTIONS.map((q) => [q.id, q]));
 
 type Screen = 'tabs' | 'quiz' | 'result' | 'cards' | 'drill';
 
-const STORE_KEY: Record<DeckId, string> = { idiom: IDIOM_STORE_KEY, formula: FORMULA_STORE_KEY };
+const STORE_KEY: Record<DeckId, string> = { idiom: IDIOM_STORE_KEY, formula: FORMULA_STORE_KEY, phrase: PHRASE_STORE_KEY };
 
 const loadLearning = (): Learning => ({
   idiom: loadMemory(IDIOM_STORE_KEY),
   formula: loadMemory(FORMULA_STORE_KEY),
   drills: loadDrillStats(),
+  phrases: loadPhrases(),
+  phrase: loadMemory(PHRASE_STORE_KEY),
 });
 
 function resolveSource(source: QuizSource, history: History): Question[] {
@@ -80,7 +85,11 @@ export default function App() {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [learning, setLearning] = useState<Learning>(() => loadLearning());
   // 暗記カードのセッション。種類ごとに型が違うので分けて持つ
-  const [cards, setCards] = useState<{ deck: 'idiom'; items: Idiom[] } | { deck: 'formula'; items: FormulaCard[] }>({
+  const [cards, setCards] = useState<
+    | { deck: 'idiom'; items: Idiom[] }
+    | { deck: 'formula'; items: FormulaCard[] }
+    | { deck: 'phrase'; items: Phrase[] }
+  >({
     deck: 'idiom',
     items: [],
   });
@@ -103,13 +112,28 @@ export default function App() {
     setLearning((l) => ({ ...l, [deck]: next }));
   }, []);
 
+  const changePhrases = useCallback((next: Phrase[]): boolean => {
+    if (!savePhrases(next)) return false;
+    setLearning((l) => ({ ...l, phrases: next }));
+    return true;
+  }, []);
+
+  const backup = () => {
+    downloadBackup(history, learning);
+    markBackup(studyDay());
+    // 案内の表示を消すために描き直す
+    setLearning((l) => ({ ...l }));
+  };
+
   const startCards = (deck: DeckId, extraNew = 0) => {
     const day = studyDay();
     setToday(day);
     const session =
       deck === 'idiom'
         ? ({ deck, items: buildSession(planToday(IDIOMS, learning.idiom, history, day, extraNew)) } as const)
-        : ({ deck, items: buildSession(planToday(FORMULAS, learning.formula, history, day, extraNew)) } as const);
+        : deck === 'formula'
+          ? ({ deck, items: buildSession(planToday(FORMULAS, learning.formula, history, day, extraNew)) } as const)
+          : ({ deck, items: buildSession(planToday(learning.phrases, learning.phrase, history, day, extraNew)) } as const);
     if (session.items.length === 0) return;
     setCards(session);
     setScreen('cards');
@@ -179,12 +203,15 @@ export default function App() {
               onStartCards={startCards}
               onChangeCards={changeCards}
               onStartDrill={startDrill}
+              onBackup={backup}
               onRestore={(h, restored) => {
                 saveHistory(h);
                 setHistory(h);
                 // 古いバックアップに含まれていない記録は、今のものを残す
                 if (restored.idiom) changeCards('idiom', restored.idiom);
                 if (restored.formula) changeCards('formula', restored.formula);
+                if (restored.phrases) changePhrases(restored.phrases);
+                if (restored.phrase) changeCards('phrase', restored.phrase);
                 if (restored.drills) {
                   saveDrillStats(restored.drills);
                   setLearning((l) => ({ ...l, drills: restored.drills ?? l.drills }));
@@ -198,6 +225,17 @@ export default function App() {
                 saveDrillStats({});
                 setLearning((l) => ({ ...l, drills: {} }));
               }}
+            />
+          )}
+          {tab === 'english' && (
+            <English
+              phrases={learning.phrases}
+              store={learning.phrase}
+              today={today}
+              onStart={(extra) => startCards('phrase', extra)}
+              onChangeStore={(s) => changeCards('phrase', s)}
+              onChangePhrases={changePhrases}
+              onBackup={backup}
             />
           )}
           {tab === 'list' && (
@@ -245,6 +283,17 @@ export default function App() {
           today={today}
           onChange={(s) => changeCards('formula', s)}
           onHome={backToTabs}
+        />
+      )}
+      {screen === 'cards' && cards.deck === 'phrase' && (
+        <Flashcards
+          items={cards.items}
+          deck={phraseDeck}
+          store={learning.phrase}
+          today={today}
+          onChange={(s) => changeCards('phrase', s)}
+          onHome={backToTabs}
+          homeLabel="英語"
         />
       )}
       {screen === 'drill' && (
